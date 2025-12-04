@@ -429,7 +429,7 @@ def process_data(data):
 
                 except Exception as e:
                     print(f"[SERIAL][WARN] write failed: {e}")
-            _last_cmd = cmd
+                _last_cmd = cmd # Moved inside the time check
 
         # --- Reset logic: only reset when ALL channels return to neutral zone ---
         neutral = True
