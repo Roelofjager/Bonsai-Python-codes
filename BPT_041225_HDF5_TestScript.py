@@ -16,7 +16,7 @@ DELTA_SD = 2.0
 CALIB_SECONDS = 5.0
 MIN_INTERVAL_S = 0.05
 USE_ENCODER_MODE = False
-BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\TestRuns"
+BASE_PATH = r"C:\Users\rjager\Documents\MEP\Bonsai\BonsaiPythontest\Tests november 25\Results"
 RECORDING_SPEC = "TESTMODE"
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 
