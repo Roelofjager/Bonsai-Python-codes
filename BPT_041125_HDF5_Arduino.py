@@ -416,6 +416,7 @@ def process_data(data):
                     # Update virtual position
                     global _step_counter
                     _step_counter += 1 if cmd == "F" else -1
+                    _position_history.append( (datetime.now().isoformat(timespec="milliseconds"), _step_counter) )  # log position with timestamp
 
                     # Safety limits
                     if abs(_step_counter) > MAX_STEPS:
@@ -430,10 +431,15 @@ def process_data(data):
                     print(f"[SERIAL][WARN] write failed: {e}")
             _last_cmd = cmd
 
-        # Reset last command if back in neutral zone
-        if _last_cmd == "F" and np.mean([np.mean(all_fr[:, ch]) for ch in range(NUM_CHANNELS)]) < np.mean(_thr_hi):
-            _last_cmd = None
-        elif _last_cmd == "B" and np.mean([np.mean(all_fr[:, ch]) for ch in range(NUM_CHANNELS)]) > np.mean(_thr_lo):
+        # --- Reset logic: only reset when ALL channels return to neutral zone ---
+        neutral = True
+        for ch_idx in range(NUM_CHANNELS):
+            fr_now = float(np.mean(all_fr[:, ch_idx]))
+            if fr_now >= _thr_hi[ch_idx] or fr_now <= _thr_lo[ch_idx]:
+                neutral = False
+                break
+
+        if neutral:
             _last_cmd = None
 
         # --------------------------------------------------------
