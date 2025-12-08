@@ -1,11 +1,15 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import h5py
+import os
 
 # ============================================================
 # --- USER SETTINGS ---
 # ============================================================
-file_path = ""   # <--- set your .h5 file here
+BASE_PATH = r"C:\Users\rjager\Documents\MEP\Bonsai\BonsaiPythontest\Tests December 8\Results"
+RECORDING_SPEC = "TESTMODE"
+FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
+file_path = os.path.join(BASE_PATH, FILE_NAME)
 COLORS = ["navy", "red", "green", "orange"]
 
 CALIB_SECONDS = 10.0   # must match the test script
