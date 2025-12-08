@@ -5,28 +5,25 @@ import h5py
 # ============================================================
 # --- USER SETTINGS ---
 # ============================================================
-BASE_PATH = r"C:\Users\rjager\Documents\MEP\Bonsai\BonsaiPythontest\Tests December 8\Results"
-RECORDING_SPEC = "TESTMODE"
-FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
-file_path = f"{BASE_PATH}\\{FILE_NAME}"
+file_path = ""   # <--- set your .h5 file here
 COLORS = ["navy", "red", "green", "orange"]
+
+CALIB_SECONDS = 10.0   # must match the test script
+
 
 # ============================================================
 # --- LOAD DATA ---
 # ============================================================
 with h5py.File(file_path, "r") as h5:
 
-    # Simulated firing rates (timepoints × channels)
     firing_rates = np.array(h5["firing_rate"])
-
-    # Timestamps (string list)
     timestamps = [ts.decode() for ts in np.array(h5["timestamps"])]
 
-    # Calibration thresholds
     thr_hi = np.array(h5["calibration"]["thr_hi"])
     thr_lo = np.array(h5["calibration"]["thr_lo"])
 
-    # Motor position logging, if present
+    robust_sd_history = np.array(h5["calibration"]["robust_sd_history"])
+
     if "motor_position" in h5:
         pos_times = [ts.decode() for ts in np.array(h5["motor_position"]["timestamps"])]
         positions = np.array(h5["motor_position"]["steps"])
@@ -36,106 +33,106 @@ with h5py.File(file_path, "r") as h5:
 num_steps = firing_rates.shape[0]
 num_channels = firing_rates.shape[1]
 
+t = np.arange(num_steps)
+
 print(f"Loaded: {file_path}")
 print(f"Timesteps: {num_steps}, Channels: {num_channels}")
-
-# Numerical time axis (one entry per process_data call)
-t = np.arange(num_steps)
 
 
 # ============================================================
 # --- RECONSTRUCT BMI DECISIONS ---
 # ============================================================
-# decision per timestep:
-#   +1 → forward
-#   -1 → backward
-#    0 → neutral
-
 decisions = np.zeros(num_steps)
 
 for i in range(num_steps):
+    rates = firing_rates[i]
     votes = []
-    for ch in range(num_channels):
-        fr = firing_rates[i, ch]
 
-        if fr >= thr_hi[ch]:
+    for ch in range(num_channels):
+        rate = rates[ch]
+
+        if rate >= thr_hi[ch]:
             votes.append(1)
-        elif fr <= thr_lo[ch]:
+        elif rate <= thr_lo[ch]:
             votes.append(-1)
         else:
             votes.append(0)
 
     decisions[i] = np.mean(votes)
 
-# Convert decisions into labels for plotting
 decision_labels = np.zeros(num_steps)
-decision_labels[decisions > 0] = 1      # forward
-decision_labels[decisions < 0] = -1     # backward
+decision_labels[decisions > 0] = 1
+decision_labels[decisions < 0] = -1
 
 
 # ============================================================
-# --- PLOT 1: FIRING RATES WITH THRESHOLDS ---
+# --- PLOT 1: FIRING RATE ---
 # ============================================================
 plt.figure(figsize=(12, 5))
 
+# Highlight calibration region
+plt.axvspan(0, int(CALIB_SECONDS), color="yellow", alpha=0.15, label="Calibration")
+
 for ch in range(num_channels):
-    plt.plot(t, firing_rates[:, ch], lw=1.2, color=COLORS[ch % len(COLORS)],
-             label=f"Channel {ch+1}")
+    plt.plot(t, firing_rates[:, ch], lw=1.2, color=COLORS[ch], label=f"Channel {ch+1}")
 
-    # Thresholds
-    plt.axhline(thr_hi[ch], color=COLORS[ch % len(COLORS)], linestyle='--', alpha=0.6)
-    plt.axhline(thr_lo[ch], color=COLORS[ch % len(COLORS)], linestyle='--', alpha=0.6)
+    plt.axhline(thr_hi[ch], linestyle='--', linewidth=1, color=COLORS[ch],
+                alpha=0.7, label=f"High thr CH{ch+1}")
+    plt.axhline(thr_lo[ch], linestyle='--', linewidth=1, color=COLORS[ch],
+                alpha=0.7, label=f"Low thr CH{ch+1}")
 
-plt.xlabel("Timestep (call index)")
+# Plot SD (scaled)
+if len(robust_sd_history) > 0:
+    rs_full = np.interp(t, np.linspace(0, num_steps, len(robust_sd_history)), robust_sd_history)
+    rs_scaled = (rs_full / np.max(rs_full)) * np.max(firing_rates)
+    plt.plot(t, rs_scaled, color="purple", lw=1.2, label="Robust SD (scaled)")
+
+plt.xlabel("Timestep")
 plt.ylabel("Firing rate (Hz)")
-plt.title("Simulated Firing Rates per Channel with Thresholds")
-plt.grid(True)
+plt.title("Smoothed Firing Rates with Thresholds and SD")
 plt.legend()
+plt.grid(True)
 plt.tight_layout()
 
 
 # ============================================================
-# --- PLOT 2: MOTOR POSITION OVER TIME ---
+# --- PLOT 2: MOTOR POSITION ---
 # ============================================================
 if len(positions) > 0:
     plt.figure(figsize=(12, 4))
     plt.plot(positions, lw=1.5, color="black")
     plt.axhline(0, color="gray", lw=0.8)
-
     plt.xlabel("Motor command index")
     plt.ylabel("Stepper position (steps)")
-    plt.title("Motor Position over Time")
+    plt.title("Motor Position Over Time")
     plt.grid(True)
     plt.tight_layout()
-else:
-    print("[INFO] No motor position log found in file.")
 
 
 # ============================================================
-# --- PLOT 3: DECISION (F/B/Neutral) OVER TIME ---
+# --- PLOT 3: DECISION TRACE ---
 # ============================================================
 plt.figure(figsize=(12, 4))
 
-# Use discrete markers for clarity
-plt.plot(t[decision_labels == 1],  decision_labels[decision_labels == 1],
-         'g^', markersize=8, label="Forward decision (F)")
+plt.plot(t[decision_labels == 1], decision_labels[decision_labels == 1],
+         'g^', markersize=8, label="Forward (F)")
 
 plt.plot(t[decision_labels == -1], decision_labels[decision_labels == -1],
-         'rv', markersize=8, label="Backward decision (B)")
+         'rv', markersize=8, label="Backward (B)")
 
-plt.plot(t[decision_labels == 0],  decision_labels[decision_labels == 0],
+plt.plot(t[decision_labels == 0], decision_labels[decision_labels == 0],
          'ko', markersize=3, label="Neutral")
 
 plt.yticks([-1, 0, +1], ["Backward", "Neutral", "Forward"])
-plt.xlabel("Timestep (call index)")
-plt.title("BMI Decision Trace Over Time")
+plt.xlabel("Timestep")
+plt.title("BMI Decision Trace")
 plt.grid(True)
 plt.legend()
 plt.tight_layout()
 
 
 # ============================================================
-# --- ESC TO CLOSE ALL FIGURES ---
+# --- ESCAPE TO CLOSE ALL ---
 # ============================================================
 def on_key(event):
     if event.key == 'escape':
