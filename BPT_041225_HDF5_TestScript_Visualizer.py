@@ -16,17 +16,17 @@ COLORS = ["navy", "red", "green", "orange"]
 # ============================================================
 with h5py.File(file_path, "r") as h5:
 
-    # All simulated firing rates (timesteps × channels)
+    # Simulated firing rates (timepoints × channels)
     firing_rates = np.array(h5["firing_rate"])
 
     # Timestamps (string list)
     timestamps = [ts.decode() for ts in np.array(h5["timestamps"])]
 
-    # Calibration data
+    # Calibration thresholds
     thr_hi = np.array(h5["calibration"]["thr_hi"])
     thr_lo = np.array(h5["calibration"]["thr_lo"])
 
-    # Motor position logging (optional)
+    # Motor position logging, if present
     if "motor_position" in h5:
         pos_times = [ts.decode() for ts in np.array(h5["motor_position"]["timestamps"])]
         positions = np.array(h5["motor_position"]["steps"])
@@ -39,12 +39,42 @@ num_channels = firing_rates.shape[1]
 print(f"Loaded: {file_path}")
 print(f"Timesteps: {num_steps}, Channels: {num_channels}")
 
-# Convert timestamps to numeric time (seconds)
+# Numerical time axis (one entry per process_data call)
 t = np.arange(num_steps)
 
 
 # ============================================================
-# --- PLOT 1: FIRING RATE PER CHANNEL ---
+# --- RECONSTRUCT BMI DECISIONS ---
+# ============================================================
+# decision per timestep:
+#   +1 → forward
+#   -1 → backward
+#    0 → neutral
+
+decisions = np.zeros(num_steps)
+
+for i in range(num_steps):
+    votes = []
+    for ch in range(num_channels):
+        fr = firing_rates[i, ch]
+
+        if fr >= thr_hi[ch]:
+            votes.append(1)
+        elif fr <= thr_lo[ch]:
+            votes.append(-1)
+        else:
+            votes.append(0)
+
+    decisions[i] = np.mean(votes)
+
+# Convert decisions into labels for plotting
+decision_labels = np.zeros(num_steps)
+decision_labels[decisions > 0] = 1      # forward
+decision_labels[decisions < 0] = -1     # backward
+
+
+# ============================================================
+# --- PLOT 1: FIRING RATES WITH THRESHOLDS ---
 # ============================================================
 plt.figure(figsize=(12, 5))
 
@@ -52,7 +82,7 @@ for ch in range(num_channels):
     plt.plot(t, firing_rates[:, ch], lw=1.2, color=COLORS[ch % len(COLORS)],
              label=f"Channel {ch+1}")
 
-    # Draw thresholds
+    # Thresholds
     plt.axhline(thr_hi[ch], color=COLORS[ch % len(COLORS)], linestyle='--', alpha=0.6)
     plt.axhline(thr_lo[ch], color=COLORS[ch % len(COLORS)], linestyle='--', alpha=0.6)
 
@@ -82,7 +112,30 @@ else:
 
 
 # ============================================================
-# --- ESC TO CLOSE ---
+# --- PLOT 3: DECISION (F/B/Neutral) OVER TIME ---
+# ============================================================
+plt.figure(figsize=(12, 4))
+
+# Use discrete markers for clarity
+plt.plot(t[decision_labels == 1],  decision_labels[decision_labels == 1],
+         'g^', markersize=8, label="Forward decision (F)")
+
+plt.plot(t[decision_labels == -1], decision_labels[decision_labels == -1],
+         'rv', markersize=8, label="Backward decision (B)")
+
+plt.plot(t[decision_labels == 0],  decision_labels[decision_labels == 0],
+         'ko', markersize=3, label="Neutral")
+
+plt.yticks([-1, 0, +1], ["Backward", "Neutral", "Forward"])
+plt.xlabel("Timestep (call index)")
+plt.title("BMI Decision Trace Over Time")
+plt.grid(True)
+plt.legend()
+plt.tight_layout()
+
+
+# ============================================================
+# --- ESC TO CLOSE ALL FIGURES ---
 # ============================================================
 def on_key(event):
     if event.key == 'escape':
