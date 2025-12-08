@@ -1,273 +1,235 @@
 import numpy as np
+import h5py
 import time
 import os
-import h5py
-from datetime import datetime
 import random
+from datetime import datetime
 
 # ============================================================
-# --- USER SETTINGS ---
+# USER SETTINGS
 # ============================================================
-SAMPLE_RATE = 20000
-SAMPLES_PER_BUFFER = 4096
 NUM_CHANNELS = 2
 
-# Calibration and control parameters
-DELTA_SD = 3.0                 # bigger SD band = less jitter
-CALIB_SECONDS = 10.0           # longer calibration period
-MIN_INTERVAL_S = 0.05          # Arduino command cooldown
+# Calibration
+CALIB_DURATION = 12       # number of process calls before initial calibration
+DELTA_SD = 2.0            # SD multiplier for thresholding
 
-# Rolling average smoothing
-EMA_ALPHA = 0.1                # smoothing factor (0.05–0.2 recommended)
+# Recalibration
+RECALIB_INTERVAL = 20     # recalibrate every 20 process calls
+RECALIB_WINDOW = 20       # use last 20 samples
 
-USE_ENCODER_MODE = False
+# Firing rate model
+BASELINE = 80
+BASE_NOISE = 4
+BURST_PROB = 0.1
+BURST_MAG = (20, 40)
+DIP_MAG = (20, 40)
 
-BASE_PATH = r"C:\Users\rjager\Documents\MEP\Bonsai\BonsaiPythontest\Tests December 8\Results"
-RECORDING_SPEC = "TESTMODE"
-FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
-
+# Motor
+MIN_INTERVAL_S = 0.05
+MAX_STEPS = 100
 PORT = "COM3"
 BAUD = 115200
 
-# ============================================================
-# --- INTERNAL STATE ---
-# ============================================================
-_baseline_rates = [[] for _ in range(NUM_CHANNELS)]
-_thr_hi = np.zeros(NUM_CHANNELS)
-_thr_lo = np.zeros(NUM_CHANNELS)
-_calibrated = False
-
-_fr_history = []            # smoothed firing rates
-_time_history = []
-_position_history = []
-_robust_sd_history = []     # store SD per calibration event
-
-_ema_fr = np.zeros(NUM_CHANNELS)  # rolling average array
-
-_last_tx = 0
-_last_cmd = None
-_step_counter = 0
-MAX_STEPS = 100
+# Save path
+BASE_PATH = r"C:\Users\rjager\Documents\MEP\Bonsai\BonsaiPythontest\Tests December 8\Results"
+FILE_NAME = "recording_data_TESTMODE.h5"
 
 
 # ============================================================
-# --- CONNECT TO ARDUINO ---
+# INTERNAL STATE
+# ============================================================
+step = 0
+calibrated = False
+
+fr_history = []
+time_history = []
+position_history = []
+
+baseline_buffer = [[] for _ in range(NUM_CHANNELS)]
+
+thr_hi = np.full(NUM_CHANNELS, np.nan)
+thr_lo = np.full(NUM_CHANNELS, np.nan)
+
+thr_hi_history = []
+thr_lo_history = []
+
+step_counter = 0
+last_tx = 0
+
+# ============================================================
+# OPTIONAL ARDUINO
 # ============================================================
 try:
     import serial
     arduino = serial.Serial(PORT, baudrate=BAUD, timeout=0.1)
     time.sleep(2)
-
-    if USE_ENCODER_MODE:
-        arduino.write(b"RotaryEncoder\n")
-        print("[SERIAL] Test script in encoder mode.")
-    else:
-        arduino.write(b"NeuralBMI\n")
-        print("[SERIAL] Test script in BMI test mode.")
-except Exception as e:
-    print("[SERIAL][ERR] could not open port:", e)
+    arduino.write(b"NeuralBMI\n")
+except:
     arduino = None
 
-print("=== Test mode started ===")
-print("Simulating artificial brain activity...\n")
-
 
 # ============================================================
-# --- NEURAL ACTIVITY SIMULATION ---
+# FIRING-RATE GENERATOR
 # ============================================================
-def simulate_firing_rates():
-    """
-    Produces realistically noisy firing rates:
-        - baseline around 5 Hz
-        - high bursts
-        - low dips
-    """
-
+def generate_fr():
     fr = []
-    p_high = 0.1
-    p_low = 0.1
-
     for _ in range(NUM_CHANNELS):
 
-        baseline = 5 + np.random.randn() * 0.5
+        base = BASELINE + np.random.randn() * BASE_NOISE
         r = random.random()
 
-        if r < p_high:
-            value = baseline + 5 + np.random.randn() * 1.5
-        elif r < (p_high + p_low):
-            value = max(0, baseline - 3 + np.random.randn() * 0.5)
+        if r < BURST_PROB:
+            val = base + random.uniform(*BURST_MAG)
+        elif r < 2 * BURST_PROB:
+            val = base - random.uniform(*DIP_MAG)
         else:
-            value = baseline
+            val = base
 
-        fr.append(float(value))
+        fr.append(max(0, val))
 
     return np.array(fr)
 
 
 # ============================================================
-# --- MAIN PROCESSOR (CALLED BY BONSAI) ---
+# THRESHOLD CALCULATION
 # ============================================================
-start_time = time.perf_counter()
+def compute_thresholds(data):
+    data = np.array(data)
+    median = np.median(data)
+    mad = np.median(np.abs(data - median))
+    sd = 1.4826 * mad
+    hi = median + DELTA_SD * sd
+    lo = median - DELTA_SD * sd
+    return hi, lo, median, sd
 
+
+# ============================================================
+# MAIN PROCESS FUNCTION (CALLED BY BONSAI)
+# ============================================================
 def process_data(dummy=None):
-    global _calibrated, _thr_hi, _thr_lo, _last_cmd
-    global _last_tx, _step_counter, _ema_fr
+    global step, calibrated, last_tx, step_counter, thr_hi, thr_lo
 
-    current_time = time.perf_counter()
-    elapsed = current_time - start_time
+    step += 1
+    fr_vec = generate_fr()
 
-    # --- Simulate raw firing ---
-    fr_vec = simulate_firing_rates()
+    # store firing rate + time
+    fr_history.append(fr_vec)
+    time_history.append(datetime.now().isoformat(timespec="milliseconds"))
 
-    # --- Update exponential moving average ---
-    if len(_fr_history) == 0:
-        _ema_fr = fr_vec.copy()
-    else:
-        _ema_fr = EMA_ALPHA * fr_vec + (1 - EMA_ALPHA) * _ema_fr
+    # ----------------------------------------------------------
+    # INITIAL CALIBRATION
+    # ----------------------------------------------------------
+    if not calibrated:
 
-    # --- Log smoothed rate ---
-    _fr_history.append(_ema_fr.copy())
-
-    # --- Timestamp ---
-    _time_history.append(datetime.now().isoformat(timespec="milliseconds"))
-
-
-    # =========================================================
-    # --- 1. CALIBRATION ---
-    # =========================================================
-    if not _calibrated:
         for ch in range(NUM_CHANNELS):
-            _baseline_rates[ch].append(_ema_fr[ch])
+            baseline_buffer[ch].append(fr_vec[ch])
 
-        if elapsed >= CALIB_SECONDS:
-            print("\n[CALIB] Calibration finished. Computing thresholds...")
+        thr_hi_history.append(thr_hi.copy())
+        thr_lo_history.append(thr_lo.copy())
+
+        if step >= CALIB_DURATION:
+            print("[CALIB] Performing initial calibration...")
 
             for ch in range(NUM_CHANNELS):
-                rates = np.array(_baseline_rates[ch])
-                med = np.median(rates)
-                mad = np.median(np.abs(rates - med))
-                robust_sd = 1.4826 * mad
+                hi, lo, median, sd = compute_thresholds(baseline_buffer[ch])
+                thr_hi[ch] = hi
+                thr_lo[ch] = lo
 
-                _thr_hi[ch] = med + DELTA_SD * robust_sd
-                _thr_lo[ch] = med - DELTA_SD * robust_sd
+                print(f"[CALIB] CH{ch+1}: median={median:.2f}, SD={sd:.2f}, hi={hi:.2f}, lo={lo:.2f}")
 
-                _robust_sd_history.append(robust_sd)
+            calibrated = True
+            print("[CALIB] Completed.")
 
-                print(f"[CALIB] CH{ch+1}: median={med:.2f}, SD={robust_sd:.2f}, hi={_thr_hi[ch]:.2f}, lo={_thr_lo[ch]:.2f}")
+        # motor does not move during calibration
+        position_history.append(
+            (datetime.now().isoformat(timespec="milliseconds"), step_counter)
+        )
 
-            print("[CALIB] Completed.\n")
-            _calibrated = True
+        return [float(np.mean(fr_vec))]
 
-        return [float(np.mean(_ema_fr))]
+    # ----------------------------------------------------------
+    # PERIODIC RECALIBRATION
+    # ----------------------------------------------------------
+    if step % RECALIB_INTERVAL == 0:
+        print("[RECALIB] Updating thresholds...")
 
+        for ch in range(NUM_CHANNELS):
+            window = [fr[ch] for fr in fr_history[-RECALIB_WINDOW:]]
+            hi, lo, median, sd = compute_thresholds(window)
+            thr_hi[ch] = hi
+            thr_lo[ch] = lo
 
-    # =========================================================
-    # --- 2. ACTIVE CONTROL ---
-    # =========================================================
+            print(f"[RECALIB] CH{ch+1}: median={median:.2f}, SD={sd:.2f}, hi={hi:.2f}, lo={lo:.2f}")
+
+    # log thresholds every step
+    thr_hi_history.append(thr_hi.copy())
+    thr_lo_history.append(thr_lo.copy())
+
+    # ----------------------------------------------------------
+    # DECISION
+    # ----------------------------------------------------------
     votes = []
     for ch in range(NUM_CHANNELS):
-        rate = _ema_fr[ch]
-
-        if rate >= _thr_hi[ch]:
+        if fr_vec[ch] >= thr_hi[ch]:
             votes.append(1)
-        elif rate <= _thr_lo[ch]:
+        elif fr_vec[ch] <= thr_lo[ch]:
             votes.append(-1)
         else:
             votes.append(0)
 
-    decision = np.mean(votes)
+    score = np.mean(votes)
+    cmd = "F" if score > 0 else ("B" if score < 0 else None)
 
-    cmd = None
-    if decision > 0:
-        cmd = "F"
-    elif decision < 0:
-        cmd = "B"
+    # ----------------------------------------------------------
+    # MOTOR COMMAND + CONTINUOUS LOGGING
+    # ----------------------------------------------------------
+    now = time.perf_counter()
+    if cmd and arduino and (now - last_tx >= MIN_INTERVAL_S):
+        arduino.write(cmd.encode("ascii"))
+        last_tx = now
+        step_counter += 1 if cmd == "F" else -1
+        step_counter = max(min(step_counter, MAX_STEPS), -MAX_STEPS)
 
-    # =========================================================
-    # --- 3. SEND MOTOR COMMAND ---
-    # =========================================================
-    if cmd and arduino is not None:
-        now = time.perf_counter()
+        print(f"[CMD] {cmd} | FR={np.round(fr_vec,2)} | pos={step_counter}")
 
-        if now - _last_tx >= MIN_INTERVAL_S:
-            try:
-                arduino.write(cmd.encode("ascii"))
-                _last_tx = now
+    # ALWAYS log position (even if no movement)
+    position_history.append(
+        (datetime.now().isoformat(timespec="milliseconds"), step_counter)
+    )
 
-                _step_counter += 1 if cmd == "F" else -1
-
-                _position_history.append(
-                    (datetime.now().isoformat(timespec="milliseconds"), _step_counter)
-                )
-
-                if abs(_step_counter) >= MAX_STEPS:
-                    print("[SAFETY] Limit reached. Sending stop.")
-                    arduino.write(b"S")
-                    _step_counter = max(min(_step_counter, MAX_STEPS), -MAX_STEPS)
-
-                print(f"[CMD] {cmd} | FR={np.round(_ema_fr, 2)} | pos={_step_counter}")
-
-            except Exception as e:
-                print("[SERIAL][WARN]", e)
-
-        _last_cmd = cmd
-
-
-    # =========================================================
-    # --- 4. RESET LOGIC ---
-    # =========================================================
-    neutral = True
-    for ch in range(NUM_CHANNELS):
-        if _ema_fr[ch] >= _thr_hi[ch] or _ema_fr[ch] <= _thr_lo[ch]:
-            neutral = False
-            break
-
-    if neutral:
-        _last_cmd = None
-
-    return [float(np.mean(_ema_fr))]
+    return [float(np.mean(fr_vec))]
 
 
 # ============================================================
-# --- FINALIZE ---
+# SAVE HDF5
 # ============================================================
 def finalize():
-    if not _fr_history:
-        print("No data to save.")
+    if not fr_history:
+        print("No data collected.")
         return
 
     os.makedirs(BASE_PATH, exist_ok=True)
     fp = os.path.join(BASE_PATH, FILE_NAME)
-
-    print(f"\nSaving test data to {fp}")
-
     dt = h5py.string_dtype(encoding="utf-8")
 
     with h5py.File(fp, "w") as h5:
 
-        h5.create_dataset("firing_rate", data=np.array(_fr_history))
+        h5.create_dataset("firing_rate", data=np.array(fr_history))
+        h5.create_dataset("timestamps", data=np.array([t.encode() for t in time_history], dtype=object), dtype=dt)
 
-        time_bytes = np.array([t.encode("utf-8") for t in _time_history], dtype=object)
-        h5.create_dataset("timestamps", data=time_bytes, dtype=dt)
+        thrgrp = h5.create_group("threshold_history")
+        thrgrp.create_dataset("thr_hi", data=np.array(thr_hi_history))
+        thrgrp.create_dataset("thr_lo", data=np.array(thr_lo_history))
 
-        if _position_history:
-            grp = h5.create_group("motor_position")
-            times, steps = zip(*_position_history)
+        # motor
+        mgrp = h5.create_group("motor_position")
+        times, steps = zip(*position_history)
+        mgrp.create_dataset("timestamps", data=np.array([t.encode() for t in times], dtype=object), dtype=dt)
+        mgrp.create_dataset("steps", data=np.array(steps))
 
-            time_bytes2 = np.array([t.encode("utf-8") for t in times], dtype=object)
-            grp.create_dataset("timestamps", data=time_bytes2, dtype=dt)
-            grp.create_dataset("steps", data=np.array(steps))
-
-        calib = h5.create_group("calibration")
-        calib.create_dataset("thr_hi", data=_thr_hi)
-        calib.create_dataset("thr_lo", data=_thr_lo)
-        calib.create_dataset("robust_sd_history", data=np.array(_robust_sd_history))
+    print("Saved:", fp)
 
     if arduino:
-        try:
-            arduino.write(b"S")
-            arduino.close()
-        except:
-            pass
-
-    print("=== Test run saved successfully. ===")
+        arduino.write(b"S")
+        arduino.close()

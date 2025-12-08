@@ -1,150 +1,105 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import h5py
-import os
 
-# ============================================================
-# --- USER SETTINGS ---
-# ============================================================
-BASE_PATH = r"C:\Users\rjager\Documents\MEP\Bonsai\BonsaiPythontest\Tests December 8\Results"
-RECORDING_SPEC = "TESTMODE"
-FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
-file_path = os.path.join(BASE_PATH, FILE_NAME)
-COLORS = ["navy", "red", "green", "orange"]
+file_path = ""   # FILL IN YOUR .h5 FILE
 
-CALIB_SECONDS = 10.0   # must match the test script
+COLORS = ["navy", "red"]
 
-
-# ============================================================
-# --- LOAD DATA ---
-# ============================================================
+# =====================================================
+# LOAD
+# =====================================================
 with h5py.File(file_path, "r") as h5:
 
-    firing_rates = np.array(h5["firing_rate"])
+    fr = np.array(h5["firing_rate"])
+    thr_hi = np.array(h5["threshold_history"]["thr_hi"])
+    thr_lo = np.array(h5["threshold_history"]["thr_lo"])
+
     timestamps = [ts.decode() for ts in np.array(h5["timestamps"])]
 
-    thr_hi = np.array(h5["calibration"]["thr_hi"])
-    thr_lo = np.array(h5["calibration"]["thr_lo"])
-
-    robust_sd_history = np.array(h5["calibration"]["robust_sd_history"])
-
+    motor_steps = None
     if "motor_position" in h5:
-        pos_times = [ts.decode() for ts in np.array(h5["motor_position"]["timestamps"])]
-        positions = np.array(h5["motor_position"]["steps"])
-    else:
-        pos_times, positions = [], []
+        motor_steps = np.array(h5["motor_position"]["steps"])
 
-num_steps = firing_rates.shape[0]
-num_channels = firing_rates.shape[1]
+T, C = fr.shape
+t = np.arange(T)
 
-t = np.arange(num_steps)
-
-print(f"Loaded: {file_path}")
-print(f"Timesteps: {num_steps}, Channels: {num_channels}")
+# Find update points
+updates = np.where(np.any(thr_hi[1:] != thr_hi[:-1], axis=1))[0] + 1
 
 
-# ============================================================
-# --- RECONSTRUCT BMI DECISIONS ---
-# ============================================================
-decisions = np.zeros(num_steps)
+# =====================================================
+# PLOT 1 — FIRING RATES + THRESHOLDS
+# =====================================================
+plt.figure(figsize=(14,7))
 
-for i in range(num_steps):
-    rates = firing_rates[i]
-    votes = []
+for ch in range(C):
+    plt.plot(t, fr[:, ch], lw=1.4, color=COLORS[ch], label=f"FR CH{ch+1}")
 
-    for ch in range(num_channels):
-        rate = rates[ch]
+    plt.plot(t, thr_hi[:, ch], linestyle="--", lw=1.2,
+             color=COLORS[ch], alpha=0.7, label=f"Adaptive hi CH{ch+1}")
 
-        if rate >= thr_hi[ch]:
-            votes.append(1)
-        elif rate <= thr_lo[ch]:
-            votes.append(-1)
-        else:
-            votes.append(0)
+    plt.plot(t, thr_lo[:, ch], linestyle="--", lw=1.2,
+             color=COLORS[ch], alpha=0.7, label=f"Adaptive lo CH{ch+1}")
 
-    decisions[i] = np.mean(votes)
+for u in updates:
+    plt.axvline(u, color="purple", linestyle="--", alpha=0.3)
 
-decision_labels = np.zeros(num_steps)
-decision_labels[decisions > 0] = 1
-decision_labels[decisions < 0] = -1
-
-
-# ============================================================
-# --- PLOT 1: FIRING RATE ---
-# ============================================================
-plt.figure(figsize=(12, 5))
-
-# Highlight calibration region
-plt.axvspan(0, int(CALIB_SECONDS), color="yellow", alpha=0.15, label="Calibration")
-
-for ch in range(num_channels):
-    plt.plot(t, firing_rates[:, ch], lw=1.2, color=COLORS[ch], label=f"Channel {ch+1}")
-
-    plt.axhline(thr_hi[ch], linestyle='--', linewidth=1, color=COLORS[ch],
-                alpha=0.7, label=f"High thr CH{ch+1}")
-    plt.axhline(thr_lo[ch], linestyle='--', linewidth=1, color=COLORS[ch],
-                alpha=0.7, label=f"Low thr CH{ch+1}")
-
-# Plot SD (scaled)
-if len(robust_sd_history) > 0:
-    rs_full = np.interp(t, np.linspace(0, num_steps, len(robust_sd_history)), robust_sd_history)
-    rs_scaled = (rs_full / np.max(rs_full)) * np.max(firing_rates)
-    plt.plot(t, rs_scaled, color="purple", lw=1.2, label="Robust SD (scaled)")
-
+plt.title("Firing Rates with Adaptive Thresholds")
 plt.xlabel("Timestep")
-plt.ylabel("Firing rate (Hz)")
-plt.title("Smoothed Firing Rates with Thresholds and SD")
-plt.legend()
+plt.ylabel("Firing Rate (Hz)")
 plt.grid(True)
+plt.legend(fontsize=8)
 plt.tight_layout()
 
 
-# ============================================================
-# --- PLOT 2: MOTOR POSITION ---
-# ============================================================
-if len(positions) > 0:
-    plt.figure(figsize=(12, 4))
-    plt.plot(positions, lw=1.5, color="black")
-    plt.axhline(0, color="gray", lw=0.8)
-    plt.xlabel("Motor command index")
-    plt.ylabel("Stepper position (steps)")
-    plt.title("Motor Position Over Time")
-    plt.grid(True)
-    plt.tight_layout()
+# =====================================================
+# PLOT 2 — DECISION TRACE
+# =====================================================
+decision_trace = np.zeros(T)
 
+for i in range(T):
+    votes = []
+    for ch in range(C):
+        if fr[i, ch] >= thr_hi[i, ch]: votes.append(1)
+        elif fr[i, ch] <= thr_lo[i, ch]: votes.append(-1)
+        else: votes.append(0)
+    m = np.mean(votes)
+    decision_trace[i] = 1 if m > 0 else (-1 if m < 0 else 0)
 
-# ============================================================
-# --- PLOT 3: DECISION TRACE ---
-# ============================================================
-plt.figure(figsize=(12, 4))
+plt.figure(figsize=(14,5))
+plt.scatter(np.where(decision_trace==1)[0], np.ones(np.sum(decision_trace==1)),
+            color="green", label="Forward")
+plt.scatter(np.where(decision_trace==-1)[0], -np.ones(np.sum(decision_trace==-1)),
+            color="red", label="Backward")
+plt.scatter(np.where(decision_trace==0)[0], np.zeros(np.sum(decision_trace==0)),
+            color="black", label="Neutral", s=20)
 
-plt.plot(t[decision_labels == 1], decision_labels[decision_labels == 1],
-         'g^', markersize=8, label="Forward (F)")
+for u in updates:
+    plt.axvline(u, color="purple", linestyle="--", alpha=0.3)
 
-plt.plot(t[decision_labels == -1], decision_labels[decision_labels == -1],
-         'rv', markersize=8, label="Backward (B)")
-
-plt.plot(t[decision_labels == 0], decision_labels[decision_labels == 0],
-         'ko', markersize=3, label="Neutral")
-
-plt.yticks([-1, 0, +1], ["Backward", "Neutral", "Forward"])
-plt.xlabel("Timestep")
+plt.yticks([-1,0,1], ["Backward","Neutral","Forward"])
 plt.title("BMI Decision Trace")
 plt.grid(True)
 plt.legend()
 plt.tight_layout()
 
 
-# ============================================================
-# --- ESCAPE TO CLOSE ALL ---
-# ============================================================
-def on_key(event):
-    if event.key == 'escape':
-        plt.close('all')
-        print("Closed all plots.")
+# =====================================================
+# PLOT 3 — MOTOR POSITION
+# =====================================================
+if motor_steps is not None:
+    plt.figure(figsize=(14,5))
+    plt.plot(motor_steps, lw=1.5, color="black")
+    plt.title("Motor Position Over Time")
+    plt.xlabel("Timestep")
+    plt.ylabel("Position (steps)")
+    plt.grid(True)
 
-for fig_num in plt.get_fignums():
-    fig = plt.figure(fig_num)
-    fig.canvas.mpl_connect('key_press_event', on_key)
+    for u in updates:
+        plt.axvline(u, color="purple", linestyle="--", alpha=0.3)
+
+    plt.tight_layout()
+
 
 plt.show()
