@@ -18,7 +18,7 @@ MIN_INTERVAL_S = 0.05               # cooldown between commands
 
 USE_ENCODER_MODE = False
 
-BASE_PATH = r"C:\Users\rjager\Documents\MEP\Bonsai\BonsaiPythontest\Tests December 8\Results"
+BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\TestRuns"
 RECORDING_SPEC = "TESTMODE"
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 
@@ -60,7 +60,7 @@ try:
         print("[SERIAL] Test script in BMI test mode.")
 
 except Exception as e:
-    print("[SERIAL][ERR]", e)
+    print("[SERIAL][ERR] could not open port:", e)
     arduino = None
 
 print("=== Test mode started ===")
@@ -79,26 +79,22 @@ def simulate_firing_rates():
     """
 
     fr = []
-    p_high = 0.1     # 10 percent chance of a high burst
-    p_low  = 0.1     # 10 percent chance of an inhibitory dip
+    p_high = 0.1     # 10% chance of a high burst
+    p_low  = 0.1     # 10% chance of an inhibitory dip
 
     for _ in range(NUM_CHANNELS):
 
-        # Baseline around 5 Hz with mild noise
         baseline = 5 + np.random.randn() * 0.5
 
         r = random.random()
 
         if r < p_high:
-            # Excitatory burst
             value = baseline + 5 + np.random.randn() * 1.5
 
         elif r < p_high + p_low:
-            # Inhibitory dip (never negative)
             value = max(0, baseline - 3 + np.random.randn() * 0.5)
 
         else:
-            # Normal baseline
             value = baseline
 
         fr.append(float(value))
@@ -113,9 +109,8 @@ start_time = time.perf_counter()
 
 def process_data(dummy=None):
     """
-    Bonsai will call this periodically using a Timer.
-    Instead of neural data, we simulate firing rates and run
-    the same BMI logic as the real script.
+    Bonsai calls this periodically via Timer → Exec.
+    We ignore the argument and simulate firing rates.
     """
     global _calibrated, _thr_hi, _thr_lo, _last_cmd
     global _last_tx, _step_counter
@@ -162,17 +157,14 @@ def process_data(dummy=None):
     # =========================================================
     votes = []
     for ch in range(NUM_CHANNELS):
-
         rate = fr_vec[ch]
 
         if rate >= _thr_hi[ch]:
-            votes.append(1)      # high → forward
-
+            votes.append(1)
         elif rate <= _thr_lo[ch]:
-            votes.append(-1)     # low → backward
-
+            votes.append(-1)
         else:
-            votes.append(0)      # neutral
+            votes.append(0)
 
     decision = np.mean(votes)
 
@@ -242,15 +234,22 @@ def finalize():
 
     print(f"\nSaving test data to {fp}")
 
+    # Proper UTF-8 string dtype
+    dt = h5py.string_dtype(encoding="utf-8")
+
     with h5py.File(fp, "w") as h5:
+
+        # Firing rates
         h5.create_dataset("firing_rate", data=np.array(_fr_history))
-        h5.create_dataset("timestamps", data=np.string_(np.array(_time_history)))
+
+        # Timestamps
+        h5.create_dataset("timestamps", data=np.array(_time_history), dtype=dt)
 
         # Motor tracking
         if _position_history:
             grp = h5.create_group("motor_position")
             times, steps = zip(*_position_history)
-            grp.create_dataset("timestamps", data=np.string_(np.array(times)))
+            grp.create_dataset("timestamps", data=np.array(times), dtype=dt)
             grp.create_dataset("steps", data=np.array(steps))
 
         # Calibration parameters
