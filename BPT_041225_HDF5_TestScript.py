@@ -10,6 +10,7 @@ import random
 # ============================================================
 
 NUM_CHANNELS = 2
+MAX_TRAVEL = 30               # for simulated motor position
 
 # Calibration and recalibration settings
 CALIB_STEPS = 30              # number of process_data calls for initial calibration
@@ -55,10 +56,11 @@ thr_lo = np.zeros(NUM_CHANNELS)
 fr_history = []
 thr_hi_history = []
 thr_lo_history = []
-position_history = []
 time_history = []
 
-stepper_pos = 0
+# MOTOR STATE
+motor_pos = 0
+motor_history = []
 last_tx = 0
 
 # ============================================================
@@ -72,17 +74,42 @@ try:
 
     if USE_ENCODER_MODE:
         arduino.write(b"RotaryEncoder\n")
-        print("[SERIAL] Arduino set to RotaryEncoder mode.")
     else:
         arduino.write(b"NeuralBMI\n")
-        print("[SERIAL] Arduino set to NeuralBMI mode.")
-
+        
 except Exception as e:
     print("[SERIAL] Could not open port:", e)
     arduino = None
 
-print("=== Test mode started ===")
+# ============================================================
+# --- STARTUP PRINT BLOCK ---
+# ============================================================
+print("\n")
+print("=====================================================================================================================================")
+print("=== BMI HDF5 Test Script ===")
+print("=====================================================================================================================================")
+print("Test mode started.")
 print("Simulating neural activity...\n")
+print(f"[SETTINGS] Number of channels: {NUM_CHANNELS}")
+print(f"[SETTINGS] Initial calibration steps: {CALIB_STEPS}")
+print(f"[SETTINGS] Recalibration every {RECAL_INTERVAL} steps")
+print(f"[SETTINGS] Recalibration window length: {RECAL_WINDOW} steps")
+print(f"[SETTINGS] Detection threshold: median ± {DELTA_SD} × MAD")
+print(f"[SETTINGS] Travel range: ±{MAX_TRAVEL} steps from center")
+print(f"[INIT] Baseline firing rate: {BASELINE_MEAN} ± {BASELINE_NOISE} Hz")
+print(f"[INIT] Motor starting position: {motor_pos}")
+if arduino:
+    print(f"[SERIAL] Arduino connected on {PORT} at {BAUD} baud.")
+else:
+    print("[SERIAL] Arduino not connected.")
+if USE_ENCODER_MODE:
+    print("[SERIAL] Using Rotary Encoder mode.")
+else:
+    print("[SERIAL] Using Neural BMI mode.")
+
+print("===========================================================================================\n")
+
+
 
 # ============================================================
 # --- FIRING RATE SIMULATOR ---
@@ -106,35 +133,19 @@ def simulate_fr():
 
     return np.array(fr)
 
-# ============================================================
-# Print statements
-# ============================================================
-print("\n")
-print("\n====================================================================================================")
-print("=== BMI HDF5 Test Script ===")
-print("====================================================================================================")
-print("Test mode started")
-print("Simulating neural activity...\n")
-print(f"[SETTINGS] Number of channels: {NUM_CHANNELS}")
-print(f"[SETTINGS] Initial calibration steps: {CALIB_STEPS}")
-print(f"[SETTINGS] Recalibration interval: {RECAL_INTERVAL} steps")
-print(f"[SETTINGS] Recalibration window: {RECAL_WINDOW} steps")
-print(f"[SETTINGS] Threshold delta SD: {DELTA_SD}")
-print("===========================================\n")
-
 
 # ============================================================
-# --- MAIN PROCESS FUNCTION ---
+# --- MAIN PROCESS FUNCTION (called by Bonsai) ---
 # ============================================================
 
 def process_data(dummy=None):
     global step_count, calibrated, thr_hi, thr_lo, ema_fr
-    global last_tx, stepper_pos, last_recal_step
-    global arduino
+    global motor_pos, motor_history, last_tx
+    global last_recal_step, arduino
 
     step_count += 1
 
-    # Generate neural data
+    # Simulate neural data
     fr_raw = simulate_fr()
 
     # Exponential smoothing
@@ -152,6 +163,9 @@ def process_data(dummy=None):
     if not calibrated:
         for ch in range(NUM_CHANNELS):
             baseline_store[ch].append(ema_fr[ch])
+        
+        # ALWAYS log motor here:
+        motor_history.append(motor_pos)
 
         if step_count == CALIB_STEPS:
             print("[CALIB] Initial calibration completed.")
@@ -161,7 +175,6 @@ def process_data(dummy=None):
                 med = np.median(arr)
                 mad = np.median(np.abs(arr - med))
                 sd = 1.4826 * mad
-
                 thr_hi[ch] = med + DELTA_SD * sd
                 thr_lo[ch] = med - DELTA_SD * sd
 
@@ -173,7 +186,7 @@ def process_data(dummy=None):
         return [float(np.mean(ema_fr))]
 
     # --------------------------------------------------------
-    # BUILD ROLLING BUFFER FOR RECALIBRATION
+    # BUILD ROLLING BUFFER
     # --------------------------------------------------------
     for ch in range(NUM_CHANNELS):
         rolling_buffer[ch].append(ema_fr[ch])
@@ -189,14 +202,13 @@ def process_data(dummy=None):
 
         for ch in range(NUM_CHANNELS):
             buf = np.array(rolling_buffer[ch])
-            med = np.median(buf)
-            mad = np.median(np.abs(buf - med))
-            sd = 1.4826 * mad
+            if len(buf) > 2:
+                med = np.median(buf)
+                mad = np.median(np.abs(buf - med))
+                sd = 1.4826 * mad
+                thr_hi[ch] = med + DELTA_SD * sd
+                thr_lo[ch] = med - DELTA_SD * sd
 
-            thr_hi[ch] = med + DELTA_SD * sd
-            thr_lo[ch] = med - DELTA_SD * sd
-
-    # Log thresholds every step
     thr_hi_history.append(thr_hi.copy())
     thr_lo_history.append(thr_lo.copy())
 
@@ -214,48 +226,72 @@ def process_data(dummy=None):
 
     decision = np.mean(votes)
     cmd = "F" if decision > 0 else ("B" if decision < 0 else None)
-    print(f"[STEP {step_count}] FR: {ema_fr.round(2)} | Cmd: {cmd} | Pos: {stepper_pos} | Thr Hi: {thr_hi.round(2)} | Thr Lo: {thr_lo.round(2)}")
+
+    print(f"[STEP {step_count}] FR: {ema_fr.round(2)}  CMD: {cmd}  POS: {motor_pos}")
 
     # --------------------------------------------------------
-    # MOTOR COMMAND
+    # MOTOR COMMAND + LOGGING
     # --------------------------------------------------------
-    now = time.perf_counter()
+    if cmd is not None:
 
-    if cmd and arduino is not None and (now - last_tx >= MIN_INTERVAL_S):
-        try:
-            arduino.write(cmd.encode("ascii"))
-            last_tx = now
-            stepper_pos += (1 if cmd == "F" else -1)
+        # Update simulated motor position
+        motor_pos += (1 if cmd == "F" else -1)
 
-        except Exception as e:
-            print("[SAFE][SERIAL] Arduino write failed:", e)
-            arduino = None  # permanently disable further writes
+        # Safety clamp check
+        if motor_pos > MAX_TRAVEL or motor_pos < -MAX_TRAVEL:
+            print("\n[SAFETY] HARD LIMIT REACHED!")
+            print(f"[SAFETY] Motor attempted to move to {motor_pos}, beyond ±{MAX_TRAVEL}.")
+            motor_pos = max(min(motor_pos, MAX_TRAVEL), -MAX_TRAVEL)
+            motor_history.append(motor_pos)
 
-    # Always log motor position
-    position_history.append(stepper_pos)
+            if arduino:
+                try:
+                    arduino.write(b"S")
+                except:
+                    pass
+
+            print("[SAFETY] Finalizing and shutting down...\n")
+            finalize()
+            raise SystemExit
+
+        # Try sending command to Arduino
+        now = time.perf_counter()
+        if arduino is not None and (now - last_tx) >= MIN_INTERVAL_S:
+            try:
+                arduino.write(cmd.encode("ascii"))
+                last_tx = now
+            except Exception as e:
+                print("[SERIAL][WARN] Arduino write failed:", e)
+
+    # ALWAYS log motor position every step (this was missing!)
+    motor_history.append(motor_pos)
 
     return [float(np.mean(ema_fr))]
 
 
 # ============================================================
-# --- FINALIZE AND SAVE FILE ---
+# --- FINALIZE ---
 # ============================================================
 
 def finalize():
     global arduino
+    print("[END SIM] Finalizing and saving data...")
     fp = os.path.join(BASE_PATH, FILE_NAME)
     os.makedirs(BASE_PATH, exist_ok=True)
+    
 
     with h5py.File(fp, "w") as h5:
 
         h5.create_dataset("firing_rate", data=np.array(fr_history))
         h5.create_dataset("thr_hi_hist", data=np.array(thr_hi_history))
         h5.create_dataset("thr_lo_hist", data=np.array(thr_lo_history))
-        h5.create_dataset("motor_position", data=np.array(position_history))
+        h5.create_dataset("motor_position", data=np.array(motor_history))
 
         dt = h5py.string_dtype(encoding="utf-8")
-        time_bytes = np.array([t.encode() for t in time_history], dtype=object)
-        h5.create_dataset("timestamps", data=time_bytes, dtype=dt)
+        t_bytes = np.array([t.encode() for t in time_history], dtype=object)
+        h5.create_dataset("timestamps", data=t_bytes, dtype=dt)
+    
+    print(f"[SAVE] Saving test run to:\n{fp}")
 
     if arduino:
         try:
@@ -265,4 +301,4 @@ def finalize():
             pass
 
     print("\n=== Test run saved successfully ===")
-    print(f"File path: {fp}")
+    print(fp)
