@@ -219,12 +219,18 @@ def process_data(dummy=None):
     # MOTOR COMMAND
     # --------------------------------------------------------
     now = time.perf_counter()
-    if cmd and arduino and (now - last_tx >= MIN_INTERVAL_S):
-        arduino.write(cmd.encode("ascii"))
-        last_tx = now
-        stepper_pos += (1 if cmd == "F" else -1)
 
-    # ALWAYS log motor position
+    if cmd and arduino is not None and (now - last_tx >= MIN_INTERVAL_S):
+        try:
+            arduino.write(cmd.encode("ascii"))
+            last_tx = now
+            stepper_pos += (1 if cmd == "F" else -1)
+
+        except Exception as e:
+            print("[SAFE][SERIAL] Arduino write failed:", e)
+            arduino = None  # permanently disable further writes
+
+    # Always log motor position
     position_history.append(stepper_pos)
 
     return [float(np.mean(ema_fr))]
