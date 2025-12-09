@@ -130,6 +130,7 @@ print("===========================================\n")
 def process_data(dummy=None):
     global step_count, calibrated, thr_hi, thr_lo, ema_fr
     global last_tx, stepper_pos, last_recal_step
+    global arduino
 
     step_count += 1
 
@@ -241,6 +242,7 @@ def process_data(dummy=None):
 # ============================================================
 
 def finalize():
+    global arduino
     fp = os.path.join(BASE_PATH, FILE_NAME)
     os.makedirs(BASE_PATH, exist_ok=True)
 
