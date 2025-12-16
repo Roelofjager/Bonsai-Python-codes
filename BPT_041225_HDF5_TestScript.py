@@ -73,9 +73,9 @@ try:
     time.sleep(2)
 
     if USE_ENCODER_MODE:
-        arduino.write(b"RotaryEncoder\n")
+        arduino.write(b"R\n")
     else:
-        arduino.write(b"NeuralBMI\n")
+        arduino.write(b"N\n")
         
 except Exception as e:
     print("[SERIAL] Could not open port:", e)
@@ -230,10 +230,11 @@ def process_data(dummy=None):
     # --------------------------------------------------------
     # MOTOR COMMAND + LOGGING
     # --------------------------------------------------------
+    previous_pos = motor_pos
+
     if cmd is not None:
 
         # Update simulated motor position
-        previous_pos = motor_pos
         motor_pos += (1 if cmd == "F" else -1)
 
         # Safety clamp check
@@ -302,5 +303,4 @@ def finalize():
         except:
             pass
 
-    print("\n=== Test run saved successfully ===")
-    print(fp)
+    print(f"\n=== Test run saved successfully to {fp} ===")
