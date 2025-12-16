@@ -227,14 +227,13 @@ def process_data(dummy=None):
     decision = np.mean(votes)
     cmd = "F" if decision > 0 else ("B" if decision < 0 else None)
 
-    print(f"[STEP {step_count}] FR: {ema_fr.round(2)}  CMD: {cmd}  POS: {motor_pos}")
-
     # --------------------------------------------------------
     # MOTOR COMMAND + LOGGING
     # --------------------------------------------------------
     if cmd is not None:
 
         # Update simulated motor position
+        previous_pos = motor_pos
         motor_pos += (1 if cmd == "F" else -1)
 
         # Safety clamp check
@@ -262,6 +261,9 @@ def process_data(dummy=None):
                 last_tx = now
             except Exception as e:
                 print("[SERIAL][WARN] Arduino write failed:", e)
+    
+    # Print motor position
+    print(f"[STEP {step_count}] | Firing rate: {ema_fr.round(2)} | Command: {cmd} | Motor movement: {previous_pos} -> {motor_pos}")
 
     # ALWAYS log motor position every step (this was missing!)
     motor_history.append(motor_pos)
