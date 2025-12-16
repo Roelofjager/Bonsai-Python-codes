@@ -33,19 +33,20 @@ PORT = "COM3"
 BAUD = 115200
 USE_ENCODER_MODE = False            # True: Rotary encoder mode, False: NeuralBMI mode
 MIN_INTERVAL_S = 0.05
+SLEEP_TIME_S = 0.2               # Time to sleep per processing loop iteration
 
 # Saving
-BASE_PATH = r"C:\Users\rjager\Documents\MEP\Bonsai\BonsaiPythontest\Tests December 8\Results"
-RECORDING_SPEC = "TESTMODE_TRIAL_RUN"
+BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
+RECORDING_SPEC = "TESTMODE"
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 
 # ============================================================
 # --- TRIAL PARAMETERS ---
 # ============================================================
 
-MAX_TRIAL_DURATION = 15.0
+MAX_TRIAL_DURATION = 45.0
 HOLD_TIME_REQUIRED = 1.0
-REST_TIME = 5.0
+REST_TIME = 10.0
 POSITION_TOLERANCE = 2
 
 # ============================================================
@@ -98,6 +99,33 @@ except Exception as e:
     print("[SERIAL] Arduino not connected:", e)
     arduino = None
 
+# ============================================================
+# --- STARTUP PRINT BLOCK ---
+# ============================================================
+print("\n")
+print("=====================================================================================================================================")
+print("=== BMI HDF5 Test Script ===")
+print("=====================================================================================================================================")
+print("Test mode started.")
+print("Simulating neural activity...\n")
+print(f"[SETTINGS] Number of channels: {NUM_CHANNELS}")
+print(f"[SETTINGS] Initial calibration steps: {CALIB_STEPS}")
+print(f"[SETTINGS] Recalibration every {RECAL_INTERVAL} steps")
+print(f"[SETTINGS] Recalibration window length: {RECAL_WINDOW} steps")
+print(f"[SETTINGS] Detection threshold: median ± {DELTA_SD} × MAD")
+print(f"[SETTINGS] Travel range: ±{MAX_TRAVEL} steps from center")
+print(f"[INIT] Baseline firing rate: {BASELINE_MEAN} ± {BASELINE_NOISE} Hz")
+print(f"[INIT] Motor starting position: {motor_pos}")
+if arduino:
+    print(f"[SERIAL] Arduino connected on {PORT} at {BAUD} baud.")
+else:
+    print("[SERIAL] Arduino not connected.")
+if USE_ENCODER_MODE:
+    print("[SERIAL] Using Rotary Encoder mode.")
+else:
+    print("[SERIAL] Using Neural BMI mode.")
+
+print("===========================================================================================\n")
 # ============================================================
 # --- FIRING RATE SIMULATION ---
 # ============================================================
@@ -152,13 +180,14 @@ def move_to_random_start():
                 print("[SERIAL][WARN] Failed to send random-start step:", e)
 
         # Step pacing (critical!)
-        time.sleep(MIN_INTERVAL_S)
+        time.sleep(SLEEP_TIME_S)
 
     print(f"[TRIAL] Random start reached: {motor_pos}")
 
 def end_trial_sim(success):
     global trial_state, last_trial_end, trial_success
-    print("[TRIAL] SUCCESS" if success else "[TRIAL] FAIL")
+    print("\n====== TRIAL END ======")
+    print("[TRIAL] SUCCESS\n" if success else "[TRIAL] FAIL\n")
     trial_state = "REST"
     trial_success = False
     last_trial_end = time.perf_counter()
@@ -175,6 +204,7 @@ def update_trial_logic():
             trial_state = "ACTIVE"
             trial_start_time = now
             trial_counter += 1
+            print("\n====NEW TRIAL====")
             print(f"[TRIAL {trial_counter}] Started")
 
     elif trial_state == "ACTIVE":
@@ -211,7 +241,7 @@ def process_data(dummy=None):
     if not calibrated:
         for ch in range(NUM_CHANNELS):
             baseline_store[ch].append(ema_fr[ch])
-        motor_history.append(motor_pos)
+        motor_history_physical.append(motor_pos)
 
         if step_count == CALIB_STEPS:
 
