@@ -31,19 +31,19 @@ DIP_MAG = (15, 45)
 # Arduino
 PORT = "COM3"
 BAUD = 115200
-USE_ENCODER_MODE = False
+USE_ENCODER_MODE = False            # True: Rotary encoder mode, False: NeuralBMI mode
 MIN_INTERVAL_S = 0.05
 
 # Saving
 BASE_PATH = r"C:\Users\rjager\Documents\MEP\Bonsai\BonsaiPythontest\Tests December 8\Results"
-RECORDING_SPEC = "TESTMODE_TRIAL_SIM"
+RECORDING_SPEC = "TESTMODE_TRIAL_RUN"
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 
 # ============================================================
 # --- TRIAL PARAMETERS ---
 # ============================================================
 
-MAX_TRIAL_DURATION = 10.0
+MAX_TRIAL_DURATION = 15.0
 HOLD_TIME_REQUIRED = 1.0
 REST_TIME = 5.0
 POSITION_TOLERANCE = 2
@@ -70,7 +70,8 @@ time_history = []
 
 # Motor
 motor_pos = 0
-motor_history = []
+motor_history_sampled = [] # One entry per processing call  
+motor_history_physical = [] # Every step taken by the motor
 last_tx = 0
 
 # ============================================================
@@ -85,14 +86,14 @@ hold_start_time = None
 last_trial_end = None
 
 # ============================================================
-# --- ARDUINO INIT ---
+# --- ARDUINO INITIALIZATION ---
 # ============================================================
 
 try:
     import serial
     arduino = serial.Serial(PORT, baudrate=BAUD, timeout=0.1)
     time.sleep(2)
-    arduino.write(b"RotaryEncoder\n" if USE_ENCODER_MODE else b"NeuralBMI\n")
+    arduino.write(b"R\n" if USE_ENCODER_MODE else b"N\n")
 except Exception as e:
     print("[SERIAL] Arduino not connected:", e)
     arduino = None
@@ -138,7 +139,9 @@ def move_to_random_start():
     for _ in range(n_steps):
         # Update internal state
         motor_pos += 1 if cmd == "F" else -1
-        motor_history.append(motor_pos)
+
+        # Physical logging
+        motor_history_physical.append(motor_pos)
 
         # Send to Arduino if available
         if arduino:
@@ -152,6 +155,7 @@ def move_to_random_start():
         time.sleep(MIN_INTERVAL_S)
 
     print(f"[TRIAL] Random start reached: {motor_pos}")
+
 def end_trial_sim(success):
     global trial_state, last_trial_end, trial_success
     print("[TRIAL] SUCCESS" if success else "[TRIAL] FAIL")
@@ -196,7 +200,7 @@ def process_data(dummy=None):
 
     step_count += 1
     fr_raw = simulate_fr()
-    ema_fr = fr_raw if step_count == 1 else EMA_ALPHA * fr_raw + (1 - EMA_ALPHA) * ema_fr
+    ema_fr = fr_raw.copy() if step_count == 1 else EMA_ALPHA * fr_raw + (1 - EMA_ALPHA) * ema_fr
 
     fr_history.append(ema_fr.copy())
     time_history.append(datetime.now().isoformat(timespec="milliseconds"))
@@ -210,6 +214,7 @@ def process_data(dummy=None):
         motor_history.append(motor_pos)
 
         if step_count == CALIB_STEPS:
+
             for ch in range(NUM_CHANNELS):
                 arr = np.array(baseline_store[ch])
                 med = np.median(arr)
@@ -217,6 +222,7 @@ def process_data(dummy=None):
                 sd = 1.4826 * mad
                 thr_hi[ch] = med + DELTA_SD * sd
                 thr_lo[ch] = med - DELTA_SD * sd
+            
             calibrated = True
             last_recal_step = step_count
             print("[CALIB] Completed")
@@ -265,12 +271,26 @@ def process_data(dummy=None):
     # --------------------------------------------------------
     # MOTOR
     # --------------------------------------------------------
+    previous_pos = motor_pos
     if cmd is not None and trial_state == "ACTIVE":
-        previous_pos = motor_pos
         motor_pos += 1 if cmd == "F" else -1
 
+        # Log final position
+        motor_history_physical.append(motor_pos)
+
         if abs(motor_pos) > MAX_TRAVEL:
+            print("\n[SAFETY] HARD LIMIT REACHED!")
+            print(f"[SAFETY] Motor attempted to move to {motor_pos}, beyond ±{MAX_TRAVEL}.")
+
             motor_pos = max(min(motor_pos, MAX_TRAVEL), -MAX_TRAVEL)
+
+            # IMMEDIATE HARD STOP
+            if arduino:
+                try:
+                   arduino.write(b"S")
+                except:
+                   pass
+            
             finalize()
             raise SystemExit
 
@@ -282,8 +302,11 @@ def process_data(dummy=None):
             except:
                 pass
 
-    print(f"[STEP: {step_count}] | Firing Rate: {ema_fr.round(2)} | Command: {cmd} | Motor movement: {previous_pos} -> {motor_pos}")
-    motor_history.append(motor_pos)
+    # Print motor position
+    print(f"[STEP {step_count}] | Firing rate: {ema_fr.round(2)} | Command: {cmd} | Motor movement: {previous_pos} -> {motor_pos}")
+
+    # ALWAYS log motor position every step
+    motor_history_sampled.append(motor_pos)
 
     # --------------------------------------------------------
     # TRIAL UPDATE
@@ -297,6 +320,8 @@ def process_data(dummy=None):
 # ============================================================
 
 def finalize():
+    global arduino
+    print("[END SIM] Finalizing and saving data...")
     fp = os.path.join(BASE_PATH, FILE_NAME)
     os.makedirs(BASE_PATH, exist_ok=True)
 
@@ -304,11 +329,14 @@ def finalize():
         h5.create_dataset("firing_rate", data=np.array(fr_history))
         h5.create_dataset("thr_hi_hist", data=np.array(thr_hi_history))
         h5.create_dataset("thr_lo_hist", data=np.array(thr_lo_history))
-        h5.create_dataset("motor_position", data=np.array(motor_history))
         h5.create_dataset(
             "timestamps",
             data=np.array([t.encode() for t in time_history], dtype=h5py.string_dtype())
         )
+
+        grp_motor = h5.create_group("motor")
+        grp_motor.create_dataset("sampled_position", data=np.array(motor_history_sampled))
+        grp_motor.create_dataset("physical_position", data=np.array(motor_history_physical))
 
     if arduino:
         try:
