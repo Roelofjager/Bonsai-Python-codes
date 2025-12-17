@@ -49,6 +49,7 @@ HOLD_TIME_REQUIRED = 1.0
 REST_TIME = 10.0
 POSITION_TOLERANCE = 2
 
+
 # ============================================================
 # --- INTERNAL STATE ---
 # ============================================================
@@ -71,7 +72,6 @@ time_history = []
 
 # Motor
 motor_pos = 0
-motor_busy = False
 motor_history_sampled = [] # One entry per processing call  
 motor_history_physical = [] # Every step taken by the motor
 last_tx = 0
@@ -80,7 +80,7 @@ last_tx = 0
 # --- TRIAL STATE ---
 # ============================================================
 
-trial_state = "REST"
+trial_state = "CALIBRATING"    # Possible states: "REST", "ACTIVE", "POSITIONING", "CALIBRATING"
 trial_start_time = None
 trial_counter = 0
 trial_success = False
@@ -148,9 +148,10 @@ def simulate_fr():
 # ============================================================
 
 def move_to_random_start():
-    global motor_pos, last_tx, motor_busy
+    global motor_pos, last_tx, trial_state
 
-    motor_busy = True
+    trial_state = "POSITIONING"
+    print("[TRIAL] POSITIONING: Moving to random start position...")
 
     LEFT_RANGE  = (-int(0.75 * MAX_TRAVEL), -int(0.25 * MAX_TRAVEL))
     RIGHT_RANGE = ( int(0.25 * MAX_TRAVEL),  int(0.75 * MAX_TRAVEL))
@@ -160,6 +161,7 @@ def move_to_random_start():
 
     if delta == 0:
         print("[TRIAL] Random start already at target.")
+        trial_state = "ACTIVE"
         return
 
     cmd = "F" if delta > 0 else "B"
@@ -184,8 +186,9 @@ def move_to_random_start():
 
         # Step pacing (critical!)
         time.sleep(SLEEP_TIME_S)
-    
-    motor_busy = False
+
+    trial_state = "ACTIVE"
+    print("[TRIAL] POSITIONING complete.")
 
     print(f"[TRIAL] Random start reached: {motor_pos}")
 
@@ -206,7 +209,6 @@ def update_trial_logic():
     if trial_state == "REST":
         if last_trial_end is None or (now - last_trial_end) >= REST_TIME:
             move_to_random_start()
-            trial_state = "ACTIVE"
             trial_start_time = now
             trial_counter += 1
             print("\n====NEW TRIAL====")
@@ -232,10 +234,19 @@ def update_trial_logic():
 def process_data(dummy=None):
     global step_count, calibrated, last_recal_step
     global ema_fr, motor_pos, last_tx
-    global motor_busy
+    global trial_state
 
-    if motor_busy:
+    # --- POSITIONING PHASE ---
+    if trial_state == "POSITIONING":
+        print("[STATE] POSITIONING - processing paused")
         time.sleep(SLEEP_TIME_S)
+        return [float(np.mean(ema_fr))]
+
+    # --- REST PHASE ---
+    if trial_state == "REST":
+        print("[STATE] REST")
+        time.sleep(SLEEP_TIME_S)
+        update_trial_logic()  # only checks timers
         return [float(np.mean(ema_fr))]
 
     step_count += 1
@@ -248,7 +259,7 @@ def process_data(dummy=None):
     # --------------------------------------------------------
     # CALIBRATION
     # --------------------------------------------------------
-    if not calibrated:
+    if trial_state == "CALIBRATING":
         for ch in range(NUM_CHANNELS):
             baseline_store[ch].append(ema_fr[ch])
         motor_history_physical.append(motor_pos)
@@ -265,7 +276,8 @@ def process_data(dummy=None):
             
             calibrated = True
             last_recal_step = step_count
-            print("[CALIB] Completed")
+            trial_state = "REST"
+            print("[CALIB] Completed. Entering REST phase before ACTIVE trials.")
 
         thr_hi_history.append(thr_hi.copy())
         thr_lo_history.append(thr_lo.copy())
@@ -313,32 +325,32 @@ def process_data(dummy=None):
     # --------------------------------------------------------
     previous_pos = motor_pos
     if cmd is not None and trial_state == "ACTIVE":
-        motor_pos += 1 if cmd == "F" else -1
-
-        # Log final position
-        motor_history_physical.append(motor_pos)
-
-        if abs(motor_pos) > MAX_TRAVEL:
-            print("\n[SAFETY] HARD LIMIT REACHED!")
-            print(f"[SAFETY] Motor attempted to move to {motor_pos}, beyond ±{MAX_TRAVEL}.")
-
-            motor_pos = max(min(motor_pos, MAX_TRAVEL), -MAX_TRAVEL)
-
-            # IMMEDIATE HARD STOP
-            if arduino:
-                try:
-                   arduino.write(b"S")
-                except:
-                   pass
-            
-            finalize()
-            raise SystemExit
 
         now = time.perf_counter()
         if arduino and (now - last_tx) >= MIN_INTERVAL_S:
             try:
                 arduino.write(cmd.encode("ascii"))
                 last_tx = now
+
+                motor_pos += 1 if cmd == "F" else -1
+                motor_history_physical.append(motor_pos)
+
+                if abs(motor_pos) > MAX_TRAVEL:
+                    print("\n[SAFETY] HARD LIMIT REACHED!")
+                    print(f"[SAFETY] Motor attempted to move to {motor_pos}, beyond ±{MAX_TRAVEL}.")
+
+                    motor_pos = max(min(motor_pos, MAX_TRAVEL), -MAX_TRAVEL)
+
+                    # IMMEDIATE HARD STOP
+                    if arduino:
+                        try:
+                            arduino.write(b"S")
+                        except:
+                            pass
+                            
+                    finalize()
+                    raise SystemExit
+
             except:
                 pass
 
