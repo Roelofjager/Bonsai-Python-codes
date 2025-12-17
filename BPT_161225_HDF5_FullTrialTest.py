@@ -71,6 +71,7 @@ time_history = []
 
 # Motor
 motor_pos = 0
+motor_busy = False
 motor_history_sampled = [] # One entry per processing call  
 motor_history_physical = [] # Every step taken by the motor
 last_tx = 0
@@ -147,7 +148,9 @@ def simulate_fr():
 # ============================================================
 
 def move_to_random_start():
-    global motor_pos, last_tx
+    global motor_pos, last_tx, motor_busy
+
+    motor_busy = True
 
     LEFT_RANGE  = (-int(0.75 * MAX_TRAVEL), -int(0.25 * MAX_TRAVEL))
     RIGHT_RANGE = ( int(0.25 * MAX_TRAVEL),  int(0.75 * MAX_TRAVEL))
@@ -181,6 +184,8 @@ def move_to_random_start():
 
         # Step pacing (critical!)
         time.sleep(SLEEP_TIME_S)
+    
+    motor_busy = False
 
     print(f"[TRIAL] Random start reached: {motor_pos}")
 
@@ -227,6 +232,11 @@ def update_trial_logic():
 def process_data(dummy=None):
     global step_count, calibrated, last_recal_step
     global ema_fr, motor_pos, last_tx
+    global motor_busy
+
+    if motor_busy:
+        time.sleep(SLEEP_TIME_S)
+        return [float(np.mean(ema_fr))]
 
     step_count += 1
     fr_raw = simulate_fr()
@@ -375,4 +385,4 @@ def finalize():
         except:
             pass
 
-    print(f"[SAVE] Test run saved to:\n{fp}")
+    print(f"[SAVE] Test run saved to:{fp}")
