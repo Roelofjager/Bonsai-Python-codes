@@ -571,7 +571,7 @@ def finalize():
         grp_viz.create_dataset("decision", data=[v["decision"] for v in viz_log])
         grp_viz.create_dataset("awaiting_step", data=[v["awaiting_step"] for v in viz_log])
         grp_viz.create_dataset("trial_counter", data=[v["trial_counter"] for v in viz_log])
-        grp_viz.create_dataset("trial_state", data=np.string_([v["trial_state"] for v in viz_log]))
+        grp_viz.create_dataset("trial_state", data=[v["trial_state"] for v in viz_log], dtype=dt)
         grp_viz.create_dataset("ema_fr", data=np.array([v["ema_fr"] for v in viz_log]))
         grp_viz.create_dataset("thr_hi", data=np.array([v["thr_hi"] for v in viz_log]))
         grp_viz.create_dataset("thr_lo", data=np.array([v["thr_lo"] for v in viz_log]))
