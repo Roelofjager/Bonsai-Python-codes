@@ -81,6 +81,10 @@ motor_history_sampled = []
 awaiting_step = False
 last_cmd_time = 0.0
 
+# Print header control
+header_printed = False
+
+
 # ============================================================
 # --- TRIAL STATE ---
 # ============================================================
@@ -250,6 +254,45 @@ def update_trial_logic():
             print(f"[TRIAL] Trial {trial_counter} FAILURE")
             return
 
+def print_status(
+    state,
+    trial,
+    step,
+    pos,
+    tgt,
+    decision,
+    awaiting,
+    cmd,
+    extra=""
+):
+    delta = tgt - pos
+
+    state_str = f"[{state:<10}]"
+    trial_str = f"TRIAL = {trial:3d}"
+    step_str  = f"STEP = {step:3d}" if step is not None else "STEP =   -"
+    pos_str   = f"POS = {pos:4d}"
+    tgt_str   = f"TGT = {tgt:4d}"
+    d_str     = f"D = {delta:+3d}"
+
+    if decision is None:
+        dec_str = "DEC =   NA"
+    else:
+        dec_str = f"DEC = {decision:+5.2f}"
+
+    await_str = f"AWAIT = {int(awaiting)}"
+    cmd_str   = f"CMD = {cmd:>1}"
+
+    line = (
+        f"{state_str} "
+        f"{trial_str} | {step_str} | {pos_str} | {tgt_str} | {d_str} | "
+        f"{dec_str} | {await_str} | {cmd_str}"
+    )
+
+    if extra:
+        line += f" | {extra}"
+
+    print(line)
+
 # ============================================================
 # --- MOTOR STEP EXECUTION ---
 # ============================================================
@@ -282,12 +325,21 @@ def step_one_toward_target() -> str:
 
 def process_data(dummy=None):
     global step_count, last_recal_step, target_pos, ema_fr
+    global header_printed
+    global trial_state, trial_counter, awaiting_step
 
+    # ------------------------------------------------------------
+    # Always read Arduino first
+    # ------------------------------------------------------------
     read_arduino_messages()
 
     cmd_sent = "-"
-    decision_val = 0.0
+    decision_val = None
+    extra = ""
 
+    # ------------------------------------------------------------
+    # Initialize visualization snapshot (one per call)
+    # ------------------------------------------------------------
     viz_snapshot = {
         "trial_state": trial_state,
         "trial_counter": trial_counter,
@@ -301,33 +353,90 @@ def process_data(dummy=None):
         "awaiting_step": awaiting_step,
     }
 
+    # ------------------------------------------------------------
+    # Print header once
+    # ------------------------------------------------------------
+    if not header_printed:
+        print(
+            "STATE      TRIAL | STEP | POS  | TGT  | D   | DEC    | AWAIT | CMD"
+        )
+        print(
+            "-------------------------------------------------------------------"
+        )
+        header_printed = True
+
+    # ------------------------------------------------------------
+    # Update trial logic (REST / ACTIVE only)
+    # ------------------------------------------------------------
+    prev_trial_counter = trial_counter
     if trial_state in ("REST", "ACTIVE"):
         update_trial_logic()
 
+    # If a new trial just started, insert a blank line
+    if trial_counter != prev_trial_counter:
+        print("")
+
+    # ------------------------------------------------------------
+    # POSITIONING
+    # ------------------------------------------------------------
     if trial_state == "POSITIONING":
         cmd_sent = step_one_toward_target()
+
         if motor_pos == target_pos:
             begin_active_trial()
+            extra = "enterACTIVE"
 
-        print(f"[POSITIONING] trial={trial_counter} pos={motor_pos} tgt={target_pos} cmd={cmd_sent}")
+        print_status(
+            state="POSITIONING",
+            trial=trial_counter,
+            step=None,
+            pos=motor_pos,
+            tgt=target_pos,
+            decision=None,
+            awaiting=awaiting_step,
+            cmd=cmd_sent,
+            extra=extra
+        )
+
         viz_snapshot["cmd"] = cmd_sent
         viz_snapshot["trial_state"] = trial_state
         viz_log.append(viz_snapshot)
         return [float(np.mean(ema_fr))]
 
+    # ------------------------------------------------------------
+    # REST
+    # ------------------------------------------------------------
     if trial_state == "REST":
-        print(f"[REST] trial={trial_counter} pos={motor_pos}")
+        print_status(
+            state="REST",
+            trial=trial_counter,
+            step=None,
+            pos=motor_pos,
+            tgt=target_pos,
+            decision=None,
+            awaiting=awaiting_step,
+            cmd=cmd_sent
+        )
+
         viz_log.append(viz_snapshot)
         return [float(np.mean(ema_fr))]
 
+    # ------------------------------------------------------------
+    # ACTIVE or CALIBRATING: simulate firing rates
+    # ------------------------------------------------------------
     step_count += 1
     fr_raw = simulate_fr()
-    ema_fr[:] = fr_raw if step_count == 1 else EMA_ALPHA * fr_raw + (1 - EMA_ALPHA) * ema_fr
+    ema_fr[:] = fr_raw if step_count == 1 else (
+        EMA_ALPHA * fr_raw + (1 - EMA_ALPHA) * ema_fr
+    )
 
     fr_history.append(ema_fr.copy())
     time_history.append(datetime.now().isoformat(timespec="milliseconds"))
     motor_history_sampled.append(motor_pos)
 
+    # ------------------------------------------------------------
+    # CALIBRATING
+    # ------------------------------------------------------------
     if trial_state == "CALIBRATING":
         for ch in range(NUM_CHANNELS):
             baseline_store[ch].append(float(ema_fr[ch]))
@@ -340,17 +449,33 @@ def process_data(dummy=None):
                 sd = 1.4826 * mad
                 thr_hi[ch] = med + DELTA_SD * sd
                 thr_lo[ch] = med - DELTA_SD * sd
+
             last_recal_step = step_count
             trial_state = "REST"
+            extra = "calibDONE"
 
         thr_hi_history.append(thr_hi.copy())
         thr_lo_history.append(thr_lo.copy())
 
-        print(f"[CALIB] step={step_count} FR={ema_fr.round(2)}")
+        print_status(
+            state="CALIB",
+            trial=trial_counter,
+            step=step_count,
+            pos=motor_pos,
+            tgt=target_pos,
+            decision=None,
+            awaiting=awaiting_step,
+            cmd=cmd_sent,
+            extra=extra
+        )
+
         viz_snapshot["trial_state"] = trial_state
         viz_log.append(viz_snapshot)
         return [float(np.mean(ema_fr))]
 
+    # ------------------------------------------------------------
+    # RECALIBRATION
+    # ------------------------------------------------------------
     for ch in range(NUM_CHANNELS):
         rolling_buffer[ch].append(float(ema_fr[ch]))
         if len(rolling_buffer[ch]) > RECAL_WINDOW:
@@ -370,6 +495,9 @@ def process_data(dummy=None):
     thr_hi_history.append(thr_hi.copy())
     thr_lo_history.append(thr_lo.copy())
 
+    # ------------------------------------------------------------
+    # ACTIVE: decision + movement
+    # ------------------------------------------------------------
     votes = []
     for ch in range(NUM_CHANNELS):
         if ema_fr[ch] >= thr_hi[ch]:
@@ -388,7 +516,16 @@ def process_data(dummy=None):
 
     cmd_sent = step_one_toward_target()
 
-    print(f"[ACTIVE] trial={trial_counter} FR={ema_fr.round(2)} dec={decision_val:+.2f} cmd={cmd_sent}")
+    print_status(
+        state="ACTIVE",
+        trial=trial_counter,
+        step=step_count,
+        pos=motor_pos,
+        tgt=target_pos,
+        decision=decision_val,
+        awaiting=awaiting_step,
+        cmd=cmd_sent
+    )
 
     viz_snapshot.update({
         "decision": decision_val,
@@ -403,6 +540,7 @@ def process_data(dummy=None):
 
     viz_log.append(viz_snapshot)
     return [float(np.mean(ema_fr))]
+
 
 # ============================================================
 # --- FINALIZE ---
