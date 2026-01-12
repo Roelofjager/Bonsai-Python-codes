@@ -33,8 +33,7 @@ PORT = "COM3"
 BAUD = 115200
 USE_ENCODER_MODE = False
 
-# Safety pacing (do not exceed what Arduino can execute reliably)
-# Bonsai calls at ~5 Hz, so this is usually not limiting, but it protects against bursts.
+# Safety pacing
 MIN_STEP_INTERVAL_S = 0.02
 
 # Saving
@@ -72,11 +71,11 @@ thr_lo_history = []
 time_history = []
 
 # Motor: Arduino is source of truth
-motor_pos = 0            # last POS received
-last_motor_pos = None    # used to detect change
-target_pos = 0           # where we want to go (in chunk units)
+motor_pos = 0
+last_motor_pos = None
+target_pos = 0
 
-motor_history_sampled = []  # one entry per process_data call
+motor_history_sampled = []
 
 # Command gating
 awaiting_step = False
@@ -90,7 +89,7 @@ header_printed = False
 # --- TRIAL STATE ---
 # ============================================================
 
-trial_state = "CALIBRATING"  # CALIBRATING | REST | POSITIONING | ACTIVE
+trial_state = "CALIBRATING"
 trial_start_time = None
 trial_counter = 0
 trial_success = False
@@ -159,10 +158,6 @@ def safe_write(payload: bytes) -> bool:
 
 
 def read_arduino_messages():
-    """
-    Reads POS updates from Arduino.
-    Clears awaiting_step when motor_pos changes (meaning one commanded move finished).
-    """
     global motor_pos, last_motor_pos, awaiting_step, serial_alive
     if not serial_alive or arduino is None:
         return
@@ -170,8 +165,6 @@ def read_arduino_messages():
     try:
         while arduino.in_waiting > 0:
             line = arduino.readline().decode(errors="ignore").strip()
-
-            # Expected: POS:<int>
             if line.startswith("POS:"):
                 try:
                     pos_val = int(line.split(":", 1)[1])
@@ -179,8 +172,6 @@ def read_arduino_messages():
                     continue
                 last_motor_pos = motor_pos
                 motor_pos = pos_val
-
-                # If position changed since last seen, we consider the last step done.
                 if last_motor_pos is None or motor_pos != last_motor_pos:
                     awaiting_step = False
     except Exception:
@@ -234,6 +225,7 @@ def end_trial(success: bool):
     trial_success = False
     last_trial_end = time.perf_counter()
 
+<<<<<<< HEAD
 
 def update_trial_logic():
     """
@@ -241,7 +233,11 @@ def update_trial_logic():
     Trial duration is measured from entering ACTIVE only.
     """
     global trial_state, trial_counter, last_trial_end
+=======
+>>>>>>> eac064b83f005f51cde1e068049855d15d06d681
 
+def update_trial_logic():
+    global trial_state, trial_counter
     now = time.perf_counter()
 
     if trial_state == "REST":
@@ -250,7 +246,6 @@ def update_trial_logic():
             begin_positioning()
 
     elif trial_state == "ACTIVE":
-        # Success if within tolerance and held long enough
         global trial_success, hold_start_time
         if abs(motor_pos) <= POSITION_TOLERANCE:
             if not trial_success:
@@ -264,7 +259,6 @@ def update_trial_logic():
             trial_success = False
             hold_start_time = None
 
-        # Timeout
         if trial_start_time is not None and (now - trial_start_time) >= MAX_TRIAL_DURATION:
             end_trial(success=False)
             print(f"[TRIAL] Trial {trial_counter} FAILURE")
@@ -314,16 +308,11 @@ def print_status(
 # ============================================================
 
 def step_one_toward_target() -> str:
-    """
-    Sends at most one step command (F/B) per call.
-    Will NOT send if awaiting_step is True.
-    Clears awaiting_step only when Arduino reports a changed POS.
-    """
     global awaiting_step, last_cmd_time, target_pos
 
-    # Clamp target for safety
     target_pos = int(np.clip(target_pos, -MAX_TRAVEL, MAX_TRAVEL))
     delta = target_pos - motor_pos
+
     if delta == 0:
         return "-"
     if awaiting_step:
@@ -403,7 +392,6 @@ def process_data(dummy=None):
     if trial_state == "POSITIONING":
         cmd_sent = step_one_toward_target()
 
-        # When reached, start ACTIVE trial timer here
         if motor_pos == target_pos:
             begin_active_trial()
             extra = "enterACTIVE"
@@ -536,7 +524,6 @@ def process_data(dummy=None):
     elif decision_val < 0:
         target_pos -= 1
 
-    # Then take at most one step toward target (gated by awaiting_step)
     cmd_sent = step_one_toward_target()
 
     print_status(

@@ -1,0 +1,589 @@
+# Py file for the trial run on simulated firing rates and Arduino-owned motor position logging
+
+import numpy as np
+import time
+import os
+import h5py
+from datetime import datetime
+import random
+
+# ============================================================
+# --- USER SETTINGS ---
+# ============================================================
+
+NUM_CHANNELS = 2
+MAX_TRAVEL = 30
+
+# Calibration and recalibration
+CALIB_STEPS = 30
+RECAL_WINDOW = 50
+RECAL_INTERVAL = 20
+DELTA_SD = 1.5
+
+# Neural simulation
+BASELINE_MEAN = 80
+BASELINE_NOISE = 8
+EMA_ALPHA = 0.25
+EVENT_PROB = 0.10
+BURST_MAG = (15, 45)
+DIP_MAG = (15, 45)
+
+# Arduino
+PORT = "COM3"
+BAUD = 115200
+USE_ENCODER_MODE = False
+
+# Safety pacing
+MIN_STEP_INTERVAL_S = 0.02
+
+# Saving
+BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
+RECORDING_SPEC = "TESTMODE"
+FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
+
+# ============================================================
+# --- TRIAL PARAMETERS ---
+# ============================================================
+
+MAX_TRIAL_DURATION = 45.0
+HOLD_TIME_REQUIRED = 1.0
+REST_TIME = 10.0
+POSITION_TOLERANCE = 2
+
+# ============================================================
+# --- INTERNAL STATE ---
+# ============================================================
+
+step_count = 0
+last_recal_step = 0
+
+ema_fr = np.zeros(NUM_CHANNELS)
+baseline_store = [[] for _ in range(NUM_CHANNELS)]
+rolling_buffer = [[] for _ in range(NUM_CHANNELS)]
+
+thr_hi = np.zeros(NUM_CHANNELS)
+thr_lo = np.zeros(NUM_CHANNELS)
+
+viz_log = []                      # <<< NEW
+fr_history = []
+thr_hi_history = []
+thr_lo_history = []
+time_history = []
+
+# Motor: Arduino is source of truth
+motor_pos = 0
+last_motor_pos = None
+target_pos = 0
+
+motor_history_sampled = []
+
+# Command gating
+awaiting_step = False
+last_cmd_time = 0.0
+
+# Print header control
+header_printed = False
+
+
+# ============================================================
+# --- TRIAL STATE ---
+# ============================================================
+
+trial_state = "CALIBRATING"
+trial_start_time = None
+trial_counter = 0
+trial_success = False
+hold_start_time = None
+last_trial_end = None
+
+# ============================================================
+# --- ARDUINO INITIALIZATION ---
+# ============================================================
+
+arduino = None
+serial_alive = False
+try:
+    import serial
+    arduino = serial.Serial(PORT, baudrate=BAUD, timeout=0.1)
+    time.sleep(2)
+    arduino.write(b"R\n" if USE_ENCODER_MODE else b"N\n")
+    serial_alive = True
+except Exception as e:
+    print("[SERIAL] Arduino not connected:", e)
+    arduino = None
+    serial_alive = False
+
+# ============================================================
+# --- STARTUP PRINT BLOCK ---
+# ============================================================
+
+print("\n")
+print("=====================================================================================================================================")
+print("=== BMI HDF5 Test Script ===")
+print("=====================================================================================================================================")
+print("Test mode started.")
+print("Simulating neural activity...\n")
+print(f"[SETTINGS] Number of channels: {NUM_CHANNELS}")
+print(f"[SETTINGS] Initial calibration steps: {CALIB_STEPS}")
+print(f"[SETTINGS] Recalibration every {RECAL_INTERVAL} steps")
+print(f"[SETTINGS] Recalibration window length: {RECAL_WINDOW} steps")
+print(f"[SETTINGS] Detection threshold: median ± {DELTA_SD} × MAD")
+print(f"[SETTINGS] Travel range: ±{MAX_TRAVEL} steps from center")
+print(f"[INIT] Baseline firing rate: {BASELINE_MEAN} ± {BASELINE_NOISE} Hz")
+print(f"[INIT] Motor starting position (Python default): {motor_pos}")
+if arduino and serial_alive:
+    print(f"[SERIAL] Arduino connected on {PORT} at {BAUD} baud.")
+else:
+    print("[SERIAL] Arduino not connected.")
+if USE_ENCODER_MODE:
+    print("[SERIAL] Using Rotary Encoder mode.")
+else:
+    print("[SERIAL] Using Neural BMI mode.")
+print("===========================================================================================\n")
+
+# ============================================================
+# --- SERIAL HELPERS ---
+# ============================================================
+
+def safe_write(payload: bytes) -> bool:
+    global serial_alive
+    if not serial_alive or arduino is None:
+        return False
+    try:
+        arduino.write(payload)
+        return True
+    except Exception:
+        serial_alive = False
+        return False
+
+
+def read_arduino_messages():
+    global motor_pos, last_motor_pos, awaiting_step, serial_alive
+    if not serial_alive or arduino is None:
+        return
+
+    try:
+        while arduino.in_waiting > 0:
+            line = arduino.readline().decode(errors="ignore").strip()
+            if line.startswith("POS:"):
+                try:
+                    pos_val = int(line.split(":", 1)[1])
+                except Exception:
+                    continue
+                last_motor_pos = motor_pos
+                motor_pos = pos_val
+                if last_motor_pos is None or motor_pos != last_motor_pos:
+                    awaiting_step = False
+    except Exception:
+        serial_alive = False
+
+# ============================================================
+# --- FIRING RATE SIMULATION ---
+# ============================================================
+
+def simulate_fr():
+    fr = []
+    for _ in range(NUM_CHANNELS):
+        base = BASELINE_MEAN + np.random.randn() * BASELINE_NOISE
+        r = random.random()
+        if r < EVENT_PROB:
+            base += np.random.uniform(*BURST_MAG)
+        elif r < 2 * EVENT_PROB:
+            base -= np.random.uniform(*DIP_MAG)
+        fr.append(max(0, base))
+    return np.array(fr)
+
+# ============================================================
+# --- TRIAL HELPERS ---
+# ============================================================
+
+def choose_random_target():
+    global target_pos
+    left_range = (-int(0.75 * MAX_TRAVEL), -int(0.25 * MAX_TRAVEL))
+    right_range = (int(0.25 * MAX_TRAVEL), int(0.75 * MAX_TRAVEL))
+    target_pos = random.randint(*(left_range if random.random() < 0.5 else right_range))
+
+
+def begin_positioning():
+    global trial_state
+    trial_state = "POSITIONING"
+    print("=== NEW TRIAL ===")
+    choose_random_target()
+
+
+def begin_active_trial():
+    global trial_state, trial_start_time, trial_success, hold_start_time
+    trial_state = "ACTIVE"
+    trial_start_time = time.perf_counter()
+    trial_success = False
+    hold_start_time = None
+
+
+def end_trial(success: bool):
+    global trial_state, last_trial_end, trial_success
+    trial_state = "REST"
+    trial_success = False
+    last_trial_end = time.perf_counter()
+
+
+def update_trial_logic():
+    global trial_state, trial_counter
+    now = time.perf_counter()
+
+    if trial_state == "REST":
+        if last_trial_end is None or (now - last_trial_end) >= REST_TIME:
+            trial_counter += 1
+            begin_positioning()
+
+    elif trial_state == "ACTIVE":
+        global trial_success, hold_start_time
+        if abs(motor_pos) <= POSITION_TOLERANCE:
+            if not trial_success:
+                trial_success = True
+                hold_start_time = now
+            elif (now - hold_start_time) >= HOLD_TIME_REQUIRED:
+                end_trial(success=True)
+                print(f"[TRIAL] Trial {trial_counter} SUCCESS")
+                return
+        else:
+            trial_success = False
+            hold_start_time = None
+
+        if trial_start_time is not None and (now - trial_start_time) >= MAX_TRIAL_DURATION:
+            end_trial(success=False)
+            print(f"[TRIAL] Trial {trial_counter} FAILURE")
+            return
+
+def print_status(
+    state,
+    trial,
+    step,
+    pos,
+    tgt,
+    decision,
+    awaiting,
+    cmd,
+    extra=""
+):
+    delta = tgt - pos
+
+    state_str = f"[{state:<10}]"
+    trial_str = f"TRIAL = {trial:3d}"
+    step_str  = f"STEP = {step:3d}" if step is not None else "STEP =   -"
+    pos_str   = f"POS = {pos:4d}"
+    tgt_str   = f"TGT = {tgt:4d}"
+    d_str     = f"D = {delta:+3d}"
+
+    if decision is None:
+        dec_str = "DEC =   NA"
+    else:
+        dec_str = f"DEC = {decision:+5.2f}"
+
+    await_str = f"AWAIT = {int(awaiting)}"
+    cmd_str   = f"CMD = {cmd:>1}"
+
+    line = (
+        f"{state_str} "
+        f"{trial_str} | {step_str} | {pos_str} | {tgt_str} | {d_str} | "
+        f"{dec_str} | {await_str} | {cmd_str}"
+    )
+
+    if extra:
+        line += f" | {extra}"
+
+    print(line)
+
+# ============================================================
+# --- MOTOR STEP EXECUTION ---
+# ============================================================
+
+def step_one_toward_target() -> str:
+    global awaiting_step, last_cmd_time, target_pos
+
+    target_pos = int(np.clip(target_pos, -MAX_TRAVEL, MAX_TRAVEL))
+    delta = target_pos - motor_pos
+
+    if delta == 0:
+        return "-"
+    if awaiting_step:
+        return "."
+
+    now = time.perf_counter()
+    if (now - last_cmd_time) < MIN_STEP_INTERVAL_S:
+        return "."
+
+    cmd = b"F" if delta > 0 else b"B"
+    if safe_write(cmd):
+        awaiting_step = True
+        last_cmd_time = now
+        return cmd.decode("ascii")
+    return "X"
+
+# ============================================================
+# --- MAIN PROCESS FUNCTION ---
+# ============================================================
+
+def process_data(dummy=None):
+    global step_count, last_recal_step, target_pos, ema_fr
+    global header_printed
+    global trial_state, trial_counter, awaiting_step
+
+    # ------------------------------------------------------------
+    # Always read Arduino first
+    # ------------------------------------------------------------
+    read_arduino_messages()
+
+    cmd_sent = "-"
+    decision_val = None
+    extra = ""
+
+    # ------------------------------------------------------------
+    # Initialize visualization snapshot (one per call)
+    # ------------------------------------------------------------
+    viz_snapshot = {
+        "trial_state": trial_state,
+        "trial_counter": trial_counter,
+        "motor_pos": motor_pos,
+        "target_pos": target_pos,
+        "ema_fr": ema_fr.copy(),
+        "thr_hi": thr_hi.copy(),
+        "thr_lo": thr_lo.copy(),
+        "decision": 0.0,
+        "cmd": "-",
+        "awaiting_step": awaiting_step,
+    }
+
+    # ------------------------------------------------------------
+    # Print header once
+    # ------------------------------------------------------------
+    if not header_printed:
+        print(
+            "STATE      TRIAL | STEP | POS  | TGT  | D   | DEC    | AWAIT | CMD"
+        )
+        print(
+            "-------------------------------------------------------------------"
+        )
+        header_printed = True
+
+    # ------------------------------------------------------------
+    # Update trial logic (REST / ACTIVE only)
+    # ------------------------------------------------------------
+    prev_trial_counter = trial_counter
+    if trial_state in ("REST", "ACTIVE"):
+        update_trial_logic()
+
+    # If a new trial just started, insert a blank line
+    if trial_counter != prev_trial_counter:
+        print("")
+
+    # ------------------------------------------------------------
+    # POSITIONING
+    # ------------------------------------------------------------
+    if trial_state == "POSITIONING":
+        cmd_sent = step_one_toward_target()
+
+        if motor_pos == target_pos:
+            begin_active_trial()
+            extra = "enterACTIVE"
+
+        print_status(
+            state="POSITIONING",
+            trial=trial_counter,
+            step=None,
+            pos=motor_pos,
+            tgt=target_pos,
+            decision=None,
+            awaiting=awaiting_step,
+            cmd=cmd_sent,
+            extra=extra
+        )
+
+        viz_snapshot["cmd"] = cmd_sent
+        viz_snapshot["trial_state"] = trial_state
+        viz_log.append(viz_snapshot)
+        return [float(np.mean(ema_fr))]
+
+    # ------------------------------------------------------------
+    # REST
+    # ------------------------------------------------------------
+    if trial_state == "REST":
+        print_status(
+            state="REST",
+            trial=trial_counter,
+            step=None,
+            pos=motor_pos,
+            tgt=target_pos,
+            decision=None,
+            awaiting=awaiting_step,
+            cmd=cmd_sent
+        )
+
+        viz_log.append(viz_snapshot)
+        return [float(np.mean(ema_fr))]
+
+    # ------------------------------------------------------------
+    # ACTIVE or CALIBRATING: simulate firing rates
+    # ------------------------------------------------------------
+    step_count += 1
+    fr_raw = simulate_fr()
+    ema_fr[:] = fr_raw if step_count == 1 else (
+        EMA_ALPHA * fr_raw + (1 - EMA_ALPHA) * ema_fr
+    )
+
+    fr_history.append(ema_fr.copy())
+    time_history.append(datetime.now().isoformat(timespec="milliseconds"))
+    motor_history_sampled.append(motor_pos)
+
+    # ------------------------------------------------------------
+    # CALIBRATING
+    # ------------------------------------------------------------
+    if trial_state == "CALIBRATING":
+        for ch in range(NUM_CHANNELS):
+            baseline_store[ch].append(float(ema_fr[ch]))
+
+        if step_count == CALIB_STEPS:
+            for ch in range(NUM_CHANNELS):
+                arr = np.array(baseline_store[ch], dtype=float)
+                med = np.median(arr)
+                mad = np.median(np.abs(arr - med))
+                sd = 1.4826 * mad
+                thr_hi[ch] = med + DELTA_SD * sd
+                thr_lo[ch] = med - DELTA_SD * sd
+
+            last_recal_step = step_count
+            trial_state = "REST"
+            extra = "calibDONE"
+
+        thr_hi_history.append(thr_hi.copy())
+        thr_lo_history.append(thr_lo.copy())
+
+        print_status(
+            state="CALIB",
+            trial=trial_counter,
+            step=step_count,
+            pos=motor_pos,
+            tgt=target_pos,
+            decision=None,
+            awaiting=awaiting_step,
+            cmd=cmd_sent,
+            extra=extra
+        )
+
+        viz_snapshot["trial_state"] = trial_state
+        viz_log.append(viz_snapshot)
+        return [float(np.mean(ema_fr))]
+
+    # ------------------------------------------------------------
+    # RECALIBRATION
+    # ------------------------------------------------------------
+    for ch in range(NUM_CHANNELS):
+        rolling_buffer[ch].append(float(ema_fr[ch]))
+        if len(rolling_buffer[ch]) > RECAL_WINDOW:
+            rolling_buffer[ch].pop(0)
+
+    if (step_count - last_recal_step) >= RECAL_INTERVAL:
+        last_recal_step = step_count
+        for ch in range(NUM_CHANNELS):
+            buf = np.array(rolling_buffer[ch], dtype=float)
+            if buf.size > 2:
+                med = np.median(buf)
+                mad = np.median(np.abs(buf - med))
+                sd = 1.4826 * mad
+                thr_hi[ch] = med + DELTA_SD * sd
+                thr_lo[ch] = med - DELTA_SD * sd
+
+    thr_hi_history.append(thr_hi.copy())
+    thr_lo_history.append(thr_lo.copy())
+
+    # ------------------------------------------------------------
+    # ACTIVE: decision + movement
+    # ------------------------------------------------------------
+    votes = []
+    for ch in range(NUM_CHANNELS):
+        if ema_fr[ch] >= thr_hi[ch]:
+            votes.append(1)
+        elif ema_fr[ch] <= thr_lo[ch]:
+            votes.append(-1)
+        else:
+            votes.append(0)
+
+    decision_val = float(np.mean(votes))
+
+    if decision_val > 0:
+        target_pos += 1
+    elif decision_val < 0:
+        target_pos -= 1
+
+    cmd_sent = step_one_toward_target()
+
+    print_status(
+        state="ACTIVE",
+        trial=trial_counter,
+        step=step_count,
+        pos=motor_pos,
+        tgt=target_pos,
+        decision=decision_val,
+        awaiting=awaiting_step,
+        cmd=cmd_sent
+    )
+
+    viz_snapshot.update({
+        "decision": decision_val,
+        "cmd": cmd_sent,
+        "trial_state": trial_state,
+        "ema_fr": ema_fr.copy(),
+        "thr_hi": thr_hi.copy(),
+        "thr_lo": thr_lo.copy(),
+        "target_pos": target_pos,
+        "awaiting_step": awaiting_step,
+    })
+
+    viz_log.append(viz_snapshot)
+    return [float(np.mean(ema_fr))]
+
+
+# ============================================================
+# --- FINALIZE ---
+# ============================================================
+
+def finalize():
+    global serial_alive, arduino
+
+    print("[FINALIZE] Saving data...")
+
+    os.makedirs(BASE_PATH, exist_ok=True)
+    fp = os.path.join(BASE_PATH, FILE_NAME)
+
+    with h5py.File(fp, "w") as h5:
+        h5.create_dataset("firing_rate", data=np.array(fr_history))
+        h5.create_dataset("thr_hi_hist", data=np.array(thr_hi_history))
+        h5.create_dataset("thr_lo_hist", data=np.array(thr_lo_history))
+
+        dt = h5py.string_dtype(encoding="utf-8")
+        h5.create_dataset("timestamps", data=np.array(time_history, dtype=dt))
+
+        grp_motor = h5.create_group("motor")
+        grp_motor.create_dataset("sampled_position", data=np.array(motor_history_sampled, dtype=int))
+
+        grp_viz = h5.create_group("viz")
+        grp_viz.create_dataset("motor_pos", data=[v["motor_pos"] for v in viz_log])
+        grp_viz.create_dataset("target_pos", data=[v["target_pos"] for v in viz_log])
+        grp_viz.create_dataset("decision", data=[v["decision"] for v in viz_log])
+        grp_viz.create_dataset("awaiting_step", data=[v["awaiting_step"] for v in viz_log])
+        grp_viz.create_dataset("trial_counter", data=[v["trial_counter"] for v in viz_log])
+        grp_viz.create_dataset("trial_state", data=[v["trial_state"] for v in viz_log], dtype=dt)
+        grp_viz.create_dataset("ema_fr", data=np.array([v["ema_fr"] for v in viz_log]))
+        grp_viz.create_dataset("thr_hi", data=np.array([v["thr_hi"] for v in viz_log]))
+        grp_viz.create_dataset("thr_lo", data=np.array([v["thr_lo"] for v in viz_log]))
+
+    if arduino is not None and serial_alive:
+        try:
+            serial_alive = False
+            arduino.write(b"S")
+            time.sleep(0.05)
+            arduino.close()
+        except Exception:
+            pass
+
+    arduino = None
+    print(f"[FINALIZE] Saved to: {fp}")
