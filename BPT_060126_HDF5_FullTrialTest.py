@@ -1,5 +1,4 @@
 # Py file for the trial run on simulated firing rates and motor position logging
-# Arduino-owned motor position + verbose state prints (calib/rest/positioning/active)
 
 import numpy as np
 import time
@@ -35,9 +34,6 @@ PORT = "COM3"
 BAUD = 115200
 USE_ENCODER_MODE = False
 
-# IMPORTANT: pacing for serial bursts (random positioning)
-POSITION_CMD_PACE_S = 0.005  # 5 ms prevents serial buffer overflow
-
 # Saving
 BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
 RECORDING_SPEC = "TESTMODE"
@@ -72,27 +68,21 @@ thr_lo_history = []
 time_history = []
 
 # Motor (Arduino-owned)
-motor_pos = 0                 # last known Arduino position
-arduino_pos = None            # latest parsed POS:<int>
-motor_done = True             # set True upon MOVE_DONE from Arduino
-target_pos = 0                # target during POSITIONING
+motor_pos = 0
+target_pos = 0
 
-motor_history_sampled = []    # one per process_data call (or per ACTIVE/CALIB tick)
-motor_history_physical = []   # every Arduino-reported POS change (ground truth)
+motor_history_sampled = []
 
 # ============================================================
 # --- TRIAL STATE ---
 # ============================================================
 
-trial_state = "CALIBRATING"   # CALIBRATING | REST | POSITIONING | ACTIVE
+trial_state = "CALIBRATING"  # CALIBRATING | REST | POSITIONING | ACTIVE
 trial_start_time = None
 trial_counter = 0
 trial_success = False
 hold_start_time = None
 last_trial_end = None
-
-# For nicer printing: only print state banners when state changes
-_last_printed_state = None
 
 # ============================================================
 # --- ARDUINO INITIALIZATION ---
@@ -102,63 +92,54 @@ try:
     arduino = serial.Serial(PORT, baudrate=BAUD, timeout=0.1)
     time.sleep(2)
     arduino.write(b"R\n" if USE_ENCODER_MODE else b"N\n")
-except Exception as e:
-    print("[SERIAL] Arduino not connected:", e)
+    serial_alive = True
+except Exception:
     arduino = None
+    serial_alive = False
 
 # ============================================================
 # --- STARTUP PRINT BLOCK ---
 # ============================================================
 
-print("\n" + "=" * 120)
+print("\n")
+print("=====================================================================================================================================")
 print("=== BMI HDF5 Test Script ===")
-print("=" * 120)
+print("=====================================================================================================================================")
 print("Test mode started.")
 print("Simulating neural activity...\n")
 print(f"[SETTINGS] Number of channels: {NUM_CHANNELS}")
 print(f"[SETTINGS] Initial calibration steps: {CALIB_STEPS}")
+print(f"[SETTINGS] Recalibration every {RECAL_INTERVAL} steps")
+print(f"[SETTINGS] Recalibration window length: {RECAL_WINDOW} steps")
 print(f"[SETTINGS] Detection threshold: median ± {DELTA_SD} × MAD")
 print(f"[SETTINGS] Travel range: ±{MAX_TRAVEL} steps from center")
 print(f"[INIT] Baseline firing rate: {BASELINE_MEAN} ± {BASELINE_NOISE} Hz")
-print("[INIT] Motor starting position: waiting for Arduino...")
-if arduino:
+print(f"[INIT] Motor starting position: {motor_pos}")
+if arduino and serial_alive:
     print(f"[SERIAL] Arduino connected on {PORT} at {BAUD} baud.")
 else:
     print("[SERIAL] Arduino not connected.")
-print("[SERIAL] Using Rotary Encoder mode." if USE_ENCODER_MODE else "[SERIAL] Using Neural BMI mode.")
-print("=" * 120 + "\n")
+if USE_ENCODER_MODE:
+    print("[SERIAL] Using Rotary Encoder mode.")
+else:
+    print("[SERIAL] Using Neural BMI mode.")
+print("===========================================================================================\n")
 
 # ============================================================
 # --- SERIAL PARSER ---
 # ============================================================
 
-def read_arduino_messages():
-    """
-    Parses Arduino messages:
-      - POS:<int>      -> updates arduino_pos (and motor_history_physical)
-      - MOVE_DONE      -> sets motor_done True
-    """
-    global arduino_pos, motor_done, motor_pos, motor_history_physical
-
-    if arduino is None:
+def read_arduino():
+    global motor_pos, serial_alive
+    if not serial_alive or arduino is None:
         return
-
-    while arduino.in_waiting > 0:
-        line = arduino.readline().decode(errors="ignore").strip()
-        if not line:
-            continue
-
-        if line.startswith("POS:"):
-            try:
-                new_pos = int(line.split(":")[1])
-                arduino_pos = new_pos
-                motor_pos = new_pos
-                motor_history_physical.append(new_pos)
-            except Exception:
-                pass
-
-        elif line == "MOVE_DONE":
-            motor_done = True
+    try:
+        while arduino.in_waiting > 0:
+            line = arduino.readline().decode(errors="ignore").strip()
+            if line.startswith("POS:"):
+                motor_pos = int(line.split(":")[1])
+    except OSError:
+        serial_alive = False
 
 # ============================================================
 # --- FIRING RATE SIMULATION ---
@@ -181,79 +162,43 @@ def simulate_fr():
 # ============================================================
 
 def move_to_random_start():
-    """
-    Start positioning to a random target. Sends a burst of F/B commands to Arduino.
-    We do NOT update motor_pos here. Arduino will report POS updates + MOVE_DONE.
-    """
-    global trial_state, motor_done, target_pos
-
-    if arduino is None:
-        # Still update state so the script doesn't hang, but you won't move physically.
-        trial_state = "ACTIVE"
-        return
+    global trial_state, target_pos
 
     trial_state = "POSITIONING"
-    motor_done = False
 
     LEFT_RANGE  = (-int(0.75 * MAX_TRAVEL), -int(0.25 * MAX_TRAVEL))
     RIGHT_RANGE = ( int(0.25 * MAX_TRAVEL),  int(0.75 * MAX_TRAVEL))
 
     target_pos = random.randint(*(LEFT_RANGE if random.random() < 0.5 else RIGHT_RANGE))
-    delta = target_pos - motor_pos
-
-    print(f"[POSITIONING] Target position: {target_pos} (current: {motor_pos})")
-
-    if delta == 0:
-        motor_done = True
-        return
-
-    cmd = b"F" if delta > 0 else b"B"
-    for _ in range(abs(delta)):
-        arduino.write(cmd)
-        time.sleep(POSITION_CMD_PACE_S)
 
 def end_trial_sim(success):
     global trial_state, last_trial_end, trial_success
-    print("\n====== TRIAL END ======")
-    print("[TRIAL] SUCCESS\n" if success else "[TRIAL] FAIL\n")
     trial_state = "REST"
     trial_success = False
     last_trial_end = time.perf_counter()
 
 def update_trial_logic():
-    """
-    Called regularly (from REST and ACTIVE paths).
-    Transitions:
-      REST -> POSITIONING (after REST_TIME)
-      POSITIONING handled in process_data (wait for MOVE_DONE)
-      ACTIVE -> REST on success/fail/timeout
-    """
     global trial_state, trial_start_time, trial_counter
     global trial_success, hold_start_time
 
     now = time.perf_counter()
 
     if trial_state == "REST":
-        # No prints in REST state (per your preference).
         if last_trial_end is None or (now - last_trial_end) >= REST_TIME:
             move_to_random_start()
             trial_counter += 1
-            print(f"\n==== NEW TRIAL {trial_counter} ====")
 
     elif trial_state == "ACTIVE":
-        # Success logic
         if abs(motor_pos) <= POSITION_TOLERANCE:
             if not trial_success:
                 trial_success = True
                 hold_start_time = now
             elif (now - hold_start_time) >= HOLD_TIME_REQUIRED:
                 end_trial_sim(success=True)
-                return
         else:
             trial_success = False
 
-        # Timeout
-        if trial_start_time is not None and (now - trial_start_time) >= MAX_TRIAL_DURATION:
+        if (now - trial_start_time) >= MAX_TRIAL_DURATION:
             end_trial_sim(success=False)
 
 # ============================================================
@@ -261,41 +206,47 @@ def update_trial_logic():
 # ============================================================
 
 def process_data(dummy=None):
-    global step_count, last_recal_step, trial_state, trial_start_time, _last_printed_state
+    global step_count, last_recal_step, trial_state, trial_start_time
+    global target_pos
 
-    # Always ingest Arduino messages at start of each Bonsai tick
-    read_arduino_messages()
+    read_arduino()
 
-    # Optional: banner when state changes (not REST)
-    if trial_state != _last_printed_state:
-        if trial_state != "REST":
-            print(f"[STATE] {trial_state}")
-        _last_printed_state = trial_state
+    status = ""
+    cmd_sent = "-"
+    decision_val = 0.0
 
-    # -----------------------------
-    # POSITIONING: wait for MOVE_DONE
-    # -----------------------------
+    # --------------------------------------------------------
+    # POSITIONING
+    # --------------------------------------------------------
     if trial_state == "POSITIONING":
-        print(f"[POSITIONING] Moving... current={motor_pos} target={target_pos}")
-
-        if motor_done:
-            print(f"[POSITIONING] Done. Reached {motor_pos}")
+        delta = target_pos - motor_pos
+        if delta > 0:
+            arduino.write(b"F")
+            cmd_sent = "F"
+        elif delta < 0:
+            arduino.write(b"B")
+            cmd_sent = "B"
+        else:
             trial_state = "ACTIVE"
             trial_start_time = time.perf_counter()
-            print(f"[STATE] ACTIVE TRIAL {trial_counter} START")
 
+        status = f"[POSITIONING] POS={motor_pos} | TGT={target_pos}"
+
+        print(f"{status} | CMD={cmd_sent}")
         return [float(np.mean(ema_fr))]
 
-    # -----------------------------
-    # REST: only timers/transitions
-    # -----------------------------
+    # --------------------------------------------------------
+    # REST
+    # --------------------------------------------------------
     if trial_state == "REST":
         update_trial_logic()
+        status = "[REST]"
+        print(f"{status} | CMD={cmd_sent}")
         return [float(np.mean(ema_fr))]
 
-    # -----------------------------
-    # CALIBRATING or ACTIVE: simulate neural data
-    # -----------------------------
+    # --------------------------------------------------------
+    # ACTIVE / CALIBRATION
+    # --------------------------------------------------------
     step_count += 1
     fr_raw = simulate_fr()
     ema_fr[:] = fr_raw if step_count == 1 else EMA_ALPHA * fr_raw + (1 - EMA_ALPHA) * ema_fr
@@ -304,9 +255,9 @@ def process_data(dummy=None):
     time_history.append(datetime.now().isoformat(timespec="milliseconds"))
     motor_history_sampled.append(motor_pos)
 
-    # -----------------------------
-    # CALIBRATION PHASE
-    # -----------------------------
+    # --------------------------------------------------------
+    # CALIBRATION
+    # --------------------------------------------------------
     if trial_state == "CALIBRATING":
         for ch in range(NUM_CHANNELS):
             baseline_store[ch].append(ema_fr[ch])
@@ -322,15 +273,14 @@ def process_data(dummy=None):
 
             trial_state = "REST"
             last_recal_step = step_count
-            print("[CALIB] Completed. Entering REST phase.")
 
-        thr_hi_history.append(thr_hi.copy())
-        thr_lo_history.append(thr_lo.copy())
+        status = f"[CALIB] STEP={step_count} | FR={ema_fr.round(2)} | POS={motor_pos}"
+        print(f"{status} | CMD={cmd_sent}")
         return [float(np.mean(ema_fr))]
 
-    # -----------------------------
-    # ACTIVE: compute decision
-    # -----------------------------
+    # --------------------------------------------------------
+    # DECISION (ACTIVE)
+    # --------------------------------------------------------
     votes = []
     for ch in range(NUM_CHANNELS):
         if ema_fr[ch] >= thr_hi[ch]:
@@ -340,39 +290,23 @@ def process_data(dummy=None):
         else:
             votes.append(0)
 
-    decision = float(np.mean(votes))
-    cmd_str = "F" if decision > 0 else "B" if decision < 0 else "0"
+    decision_val = np.mean(votes)
 
-    # Verbose ACTIVE print (what you missed)
-    print(
-        f"[ACTIVE | STEP {step_count:04d}] "
-        f"FR={ema_fr.round(2)} | "
-        f"CMD={cmd_str} | "
-        f"POS={motor_pos} | "
-        f"TGT={target_pos}"
+    if decision_val > 0:
+        target_pos += 1
+    elif decision_val < 0:
+        target_pos -= 1
+
+    status = (
+        f"[ACTIVE] step={step_count} "
+        f"FR={ema_fr.round(2)} "
+        f"pos={motor_pos} tgt={target_pos} "
+        f"dec={decision_val:+.2f}"
     )
 
-    # Send command (only in ACTIVE)
-    if arduino is not None:
-        if decision > 0:
-            arduino.write(b"F")
-        elif decision < 0:
-            arduino.write(b"B")
-        # Neutral: send nothing
-
-        # Safety check based on Arduino-reported position
-        if abs(motor_pos) > MAX_TRAVEL:
-            print("\n[SAFETY] HARD LIMIT REACHED!")
-            print(f"[SAFETY] POS={motor_pos} beyond ±{MAX_TRAVEL}. Sending STOP.")
-            try:
-                arduino.write(b"S")
-            except Exception:
-                pass
-            finalize()
-            raise SystemExit
-
-    # Trial transitions (success/fail/timeout)
     update_trial_logic()
+    print(f"{status} cmd={cmd_sent}")
+
     return [float(np.mean(ema_fr))]
 
 # ============================================================
@@ -380,8 +314,6 @@ def process_data(dummy=None):
 # ============================================================
 
 def finalize():
-    global arduino
-    print("[END] Finalizing and saving data...")
     os.makedirs(BASE_PATH, exist_ok=True)
     fp = os.path.join(BASE_PATH, FILE_NAME)
 
@@ -389,17 +321,19 @@ def finalize():
         h5.create_dataset("firing_rate", data=np.array(fr_history))
         h5.create_dataset("thr_hi_hist", data=np.array(thr_hi_history))
         h5.create_dataset("thr_lo_hist", data=np.array(thr_lo_history))
-        h5.create_dataset("timestamps", data=np.string_(time_history))
+        h5.create_dataset(
+            "timestamps",
+            data=np.array([t.encode() for t in time_history], dtype=h5py.string_dtype())
+        )
 
         grp_motor = h5.create_group("motor")
         grp_motor.create_dataset("sampled_position", data=np.array(motor_history_sampled))
-        grp_motor.create_dataset("physical_position", data=np.array(motor_history_physical))
 
-    if arduino is not None:
+    if arduino and serial_alive:
         try:
             arduino.write(b"S")
+            time.sleep(0.05)
             arduino.close()
         except Exception:
             pass
-
-    print(f"[SAVE] Test run saved to: {fp}")
+    print(f"[FINALIZE] Data saved to: {fp}")
