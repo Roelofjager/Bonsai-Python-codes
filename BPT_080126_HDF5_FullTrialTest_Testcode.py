@@ -225,17 +225,6 @@ def end_trial(success: bool):
     trial_success = False
     last_trial_end = time.perf_counter()
 
-<<<<<<< HEAD
-
-def update_trial_logic():
-    """
-    State machine: REST -> POSITIONING -> ACTIVE -> REST
-    Trial duration is measured from entering ACTIVE only.
-    """
-    global trial_state, trial_counter, last_trial_end
-=======
->>>>>>> eac064b83f005f51cde1e068049855d15d06d681
-
 def update_trial_logic():
     global trial_state, trial_counter
     now = time.perf_counter()
