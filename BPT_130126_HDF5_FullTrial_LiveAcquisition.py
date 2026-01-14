@@ -34,6 +34,11 @@ THRESH_STD = 2.0             # spike detection threshold (SDs)
 REFRACTORY_MS = 1.0          # ms
 NOISE_SMOOTHING = 0.1        # running std EMA alpha
 
+# --- Channel selection (hardware IDs, e.g. Open Ephys) ---
+SELECTED_CHANNELS = [3, 33]   # any length
+NUM_CHANNELS = len(SELECTED_CHANNELS)
+
+
 # Arduino
 PORT = "COM3"
 BAUD = 115200
@@ -630,6 +635,12 @@ def finalize():
     fp = os.path.join(BASE_PATH, FILE_NAME)
 
     with h5py.File(fp, "w") as h5:
+        meta = h5.create_group("meta")
+        meta.attrs["sample_rate"] = SAMPLE_RATE
+        meta.attrs["samples_per_buffer"] = SAMPLES_PER_BUFFER
+        meta.attrs["selected_channels"] = SELECTED_CHANNELS
+        meta.attrs["num_channels"] = NUM_CHANNELS
+
         h5.create_dataset("firing_rate", data=np.array(fr_history))
         h5.create_dataset("thr_hi_hist", data=np.array(thr_hi_history))
         h5.create_dataset("thr_lo_hist", data=np.array(thr_lo_history))
