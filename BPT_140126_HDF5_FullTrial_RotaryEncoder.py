@@ -64,6 +64,7 @@ def process_data(data=None):
     try:
         while arduino.in_waiting > 0:
             line = arduino.readline().decode(errors="ignore").strip()
+            print(f"[SERIAL] {line}")
             ts = datetime.now().isoformat(timespec="milliseconds")
 
             # -------------------------
@@ -91,15 +92,21 @@ def process_data(data=None):
             elif line.startswith("STEP:"):
                 # Expected: STEP:+1 POS:17 SRC:ENC
                 parts = line.split()
-                direction = parts[0].split(":")[1]
+                direction = int(parts[0].split(":")[1])
                 pos = None
 
                 for p in parts:
                     if p.startswith("POS:"):
                         pos = int(p.split(":")[1])
 
-                step_log.append((ts, int(direction), pos))
+                # Log STEP event
+                step_log.append((ts, direction, pos))
+
+                # ALSO log position here (this is the crucial fix)
+                position_log.append((ts, pos))
+
                 current_position = pos
+
 
             # -------------------------
             # IGNORE EVERYTHING ELSE
@@ -131,24 +138,24 @@ def finalize():
 
         grp_motor = h5.create_group("motor")
 
+        # --- Position log ---
         if position_log:
             times, positions = zip(*position_log)
             grp_motor.create_dataset(
                 "position_timestamps",
-                data=np.array(times, dtype=dt),
-                dtype=dt
+                data=np.array(times, dtype=dt)
             )
             grp_motor.create_dataset(
                 "position_steps",
                 data=np.array(positions, dtype=int)
             )
 
+        # --- Step events ---
         if step_log:
             ts, direction, pos = zip(*step_log)
             grp_motor.create_dataset(
                 "step_timestamps",
-                data=np.array(ts, dtype=dt),
-                dtype=dt
+                data=np.array(ts, dtype=dt)
             )
             grp_motor.create_dataset(
                 "step_direction",
@@ -159,17 +166,16 @@ def finalize():
                 data=np.array(pos, dtype=int)
             )
 
+        # --- Mode log ---
         if mode_log:
             ts, modes = zip(*mode_log)
             h5.create_dataset(
                 "mode_log_timestamps",
-                data=np.array(ts, dtype=dt),
-                dtype=dt
+                data=np.array(ts, dtype=dt)
             )
             h5.create_dataset(
                 "mode_log_values",
-                data=np.array(modes, dtype=dt),
-                dtype=dt
+                data=np.array(modes, dtype=dt)
             )
 
     if arduino is not None:
