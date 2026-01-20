@@ -6,6 +6,7 @@ import time
 import os
 import h5py
 from datetime import datetime
+import numpy as np
 
 # =========================
 # USER SETTINGS
@@ -122,6 +123,8 @@ def finalize():
     os.makedirs(BASE_PATH, exist_ok=True)
     fp = os.path.join(BASE_PATH, FILE_NAME)
 
+    dt = h5py.string_dtype(encoding="utf-8")
+
     with h5py.File(fp, "w") as h5:
         meta = h5.create_group("meta")
         meta.attrs["control_mode"] = "ROTARY_ENCODER"
@@ -130,26 +133,44 @@ def finalize():
 
         if position_log:
             times, positions = zip(*position_log)
-            grp_motor.create_dataset("position_timestamps",
-                                      data=h5py.string_(times))
-            grp_motor.create_dataset("position_steps",
-                                      data=list(positions))
+            grp_motor.create_dataset(
+                "position_timestamps",
+                data=np.array(times, dtype=dt),
+                dtype=dt
+            )
+            grp_motor.create_dataset(
+                "position_steps",
+                data=np.array(positions, dtype=int)
+            )
 
         if step_log:
             ts, direction, pos = zip(*step_log)
-            grp_motor.create_dataset("step_timestamps",
-                                      data=h5py.string_(ts))
-            grp_motor.create_dataset("step_direction",
-                                      data=list(direction))
-            grp_motor.create_dataset("step_position",
-                                      data=list(pos))
+            grp_motor.create_dataset(
+                "step_timestamps",
+                data=np.array(ts, dtype=dt),
+                dtype=dt
+            )
+            grp_motor.create_dataset(
+                "step_direction",
+                data=np.array(direction, dtype=int)
+            )
+            grp_motor.create_dataset(
+                "step_position",
+                data=np.array(pos, dtype=int)
+            )
 
         if mode_log:
             ts, modes = zip(*mode_log)
-            h5.create_dataset("mode_log_timestamps",
-                              data=h5py.string_(ts))
-            h5.create_dataset("mode_log_values",
-                              data=h5py.string_(modes))
+            h5.create_dataset(
+                "mode_log_timestamps",
+                data=np.array(ts, dtype=dt),
+                dtype=dt
+            )
+            h5.create_dataset(
+                "mode_log_values",
+                data=np.array(modes, dtype=dt),
+                dtype=dt
+            )
 
     if arduino is not None:
         try:
@@ -158,3 +179,4 @@ def finalize():
             pass
 
     print(f"[FINALIZE] Saved to {fp}")
+
