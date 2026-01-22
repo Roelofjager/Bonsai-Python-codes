@@ -58,6 +58,8 @@ start_target = 0
 active_target = 0
 
 header_printed = False
+
+encoder_enabled = False
 # =========================
 # SERIAL HELPERS
 # =========================
@@ -84,10 +86,19 @@ def set_mode_bmi():
     safe_write(b"N\n")
 
 def encoder_enable():
-    safe_write(b"E1")
+    global encoder_enabled
+    if not encoder_enabled:
+        safe_write(b"E1")
+        encoder_enabled = True
+        print("[ENCODER] ENABLED")
 
 def encoder_disable():
-    safe_write(b"E0")
+    global encoder_enabled
+    if encoder_enabled:
+        safe_write(b"E0")
+        encoder_enabled = False
+        print("[ENCODER] DISABLED")
+
 
 
 def read_arduino_messages():
@@ -152,6 +163,7 @@ def begin_positioning():
     set_mode_bmi()
     encoder_disable()
     print(f"\n=== NEW TRIAL {trial_counter} ===")
+    print("[STATE] POSITIONING")
     print(f"[POSITIONING] Target = {start_target}")
 
 def begin_active_trial():
@@ -160,6 +172,7 @@ def begin_active_trial():
     trial_start_time = time.perf_counter()
     set_mode_encoder()
     encoder_enable()
+    print("[STATE] ACTIVE")
     print("[ACTIVE] Mouse controls encoder")
 
 def end_trial(success: bool):
@@ -169,6 +182,7 @@ def end_trial(success: bool):
     last_trial_end = time.perf_counter()
 
     encoder_disable()
+    print("[STATE] REST")
     print(f"[TRIAL {trial_counter}] {'SUCCESS' if success else 'FAILURE'}")
 
 def step_one_toward_start_target():
@@ -192,6 +206,7 @@ def update_trial_logic():
     now = time.perf_counter()
 
     if trial_state == "REST":
+        encoder_disable()
         if last_trial_end is None or (now - last_trial_end) >= REST_TIME:
             trial_counter += 1
             begin_positioning()
