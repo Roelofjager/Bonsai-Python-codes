@@ -8,6 +8,7 @@ import h5py
 from datetime import datetime
 import numpy as np
 import random
+import serial
 
 # =========================
 # USER SETTINGS
@@ -43,7 +44,7 @@ last_cmd_time = 0.0
 position_log = []
 step_log = []
 mode_log = []
-dir_switch_log = []   # <<< NEW
+dir_switch_log = []   
 
 trial_log = []
 
@@ -145,8 +146,10 @@ def read_arduino_messages():
                 awaiting_step = False
 
             elif line.startswith("LIMIT:"):
-                direction = int(line.split(":")[1])
-                print(f"[LIMIT SWITCH] Hit limit in direction {direction}")
+                symbol = line.split(":", 1)[1]
+                direction = +1 if symbol == "+" else -1
+                dir_switch_log.append((ts, direction))
+                print(f"[LIMIT] Hit travel limit ({symbol})")
 
     except Exception:
         serial_alive = False
@@ -273,7 +276,6 @@ def print_status_line(cmd_sent="-"):
 # =========================
 
 try:
-    import serial
     arduino = serial.Serial(PORT, BAUD, timeout=0.1)
     time.sleep(2)
     serial_alive = True
