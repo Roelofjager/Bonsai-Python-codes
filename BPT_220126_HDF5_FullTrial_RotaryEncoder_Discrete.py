@@ -144,6 +144,10 @@ def read_arduino_messages():
                 step_log.append((ts, direction, pos_val, src))
                 awaiting_step = False
 
+            elif line.startswith("LIMIT:"):
+                direction = int(line.split(":")[1])
+                print(f"[LIMIT SWITCH] Hit limit in direction {direction}")
+
     except Exception:
         serial_alive = False
 
@@ -155,6 +159,9 @@ def choose_random_start_target():
     left = (-int(0.75 * MAX_TRAVEL), -int(0.25 * MAX_TRAVEL))
     right = (int(0.25 * MAX_TRAVEL), int(0.75 * MAX_TRAVEL))
     return random.randint(*(left if random.random() < 0.5 else right))
+
+def clamp_target():
+    return int(max(-MAX_TRAVEL, min(MAX_TRAVEL, active_target)))
 
 def begin_positioning():
     global trial_state, start_target
@@ -187,7 +194,15 @@ def end_trial(success: bool):
 
 def step_one_toward_start_target():
     global awaiting_step, last_cmd_time
+
+    # Hard travel limits
+    if motor_pos <= -MAX_TRAVEL:
+        return "-"
+    if motor_pos >= MAX_TRAVEL:
+        return "-"
+    
     delta = start_target - motor_pos
+
     if delta == 0 or awaiting_step:
         return "-"
     now = time.perf_counter()
