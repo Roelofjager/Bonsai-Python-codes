@@ -89,14 +89,14 @@ def set_mode_bmi():
 def encoder_enable():
     global encoder_enabled
     if not encoder_enabled:
-        safe_write(b"E1")
+        safe_write(b"E")
         encoder_enabled = True
         print("[ENCODER] ENABLED")
 
 def encoder_disable():
     global encoder_enabled
     if encoder_enabled:
-        safe_write(b"E0")
+        safe_write(b"D")
         encoder_enabled = False
         print("[ENCODER] DISABLED")
 
