@@ -304,6 +304,7 @@ def end_trial(success: bool):
     trial_state = "REST"
     trial_success = False
     last_trial_end = time.perf_counter()
+    safe_write(b"a")
 
 
 def update_trial_logic():
@@ -464,6 +465,7 @@ def process_data(data):
 
         if motor_pos == target_pos:
             begin_active_trial()
+            safe_write(b"A")
             extra = "enterACTIVE"
 
         print_status(
