@@ -28,6 +28,8 @@ POSITION_TOLERANCE = 2
 MAX_TRAVEL = 30
 MIN_STEP_INTERVAL_S = 0.02
 
+SAVE_NEURAL_DATA = True   # False = training mode, True = recording mode
+
 # =========================
 # INTERNAL STATE
 # =========================
@@ -46,6 +48,11 @@ step_log = []
 mode_log = []
 dir_switch_log = []
 trial_log = []
+
+# Bonsai data logging (RE mode only)
+bonsai_data_log = []
+bonsai_time_log = []
+
 
 trial_state = "REST"
 trial_counter = 0
@@ -273,6 +280,12 @@ except Exception as e:
 def process_data(data=None):
     global header_printed
 
+    # OPTIONAL: Log Bonsai data (RE mode only)
+    if SAVE_NEURAL_DATA and data is not None:
+        ts = datetime.now().isoformat(timespec="milliseconds")
+        bonsai_time_log.append(ts)
+        bonsai_data_log.append(np.asarray(data).copy())
+
     read_arduino_messages()
 
     if not header_printed:
@@ -307,6 +320,12 @@ def finalize():
     with h5py.File(fp, "w") as h5:
         meta = h5.create_group("meta")
         meta.attrs["control_mode"] = "ROTARY_ENCODER_DISCRETE_LOCKED"
+        meta.attrs["max_trial_duration_s"] = MAX_TRIAL_DURATION
+        meta.attrs["hold_time_required_s"] = HOLD_TIME_REQUIRED
+        meta.attrs["rest_time_s"] = REST_TIME
+        meta.attrs["position_tolerance"] = POSITION_TOLERANCE
+        meta.attrs["max_travel"] = MAX_TRAVEL
+        meta.attrs["script"] = "Discrete_Rotary_Encoder"
 
         motor = h5.create_group("motor")
         if position_log:
@@ -335,6 +354,19 @@ def finalize():
             trial.create_dataset("pos", data=np.array(p))
             trial.create_dataset("start_target", data=np.array(st))
             trial.create_dataset("active_target", data=np.array(at))
+
+        # ------------------------------------------------
+        # Raw Bonsai data (RE mode, optional)
+        # ------------------------------------------------
+        if SAVE_NEURAL_DATA and bonsai_data_log:
+            raw = np.stack(bonsai_data_log, axis=0)
+            dt = h5py.string_dtype("utf-8")
+
+            h5.create_dataset("bonsai/raw_data", data=raw)
+            h5.create_dataset(
+                "bonsai/raw_timestamps",
+                data=np.array(bonsai_time_log, dtype=dt)
+            )
 
     if arduino:
         arduino.close()
