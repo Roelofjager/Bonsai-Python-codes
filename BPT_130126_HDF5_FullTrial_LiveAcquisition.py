@@ -642,6 +642,7 @@ def finalize():
         meta.attrs["samples_per_buffer"] = SAMPLES_PER_BUFFER
         meta.attrs["selected_channels"] = SELECTED_CHANNELS
         meta.attrs["num_channels"] = NUM_CHANNELS
+        meta.attrs["script"] = "BMI_Live_Acquisition"
 
         h5.create_dataset("firing_rate", data=np.array(fr_history))
         h5.create_dataset("thr_hi_hist", data=np.array(thr_hi_history))
