@@ -69,6 +69,17 @@ with h5py.File(FILE_PATH, "r") as h5:
         trial_active_target = np.array(trial["active_target"], dtype=int)
     else:
         raise RuntimeError("No trial data found")
+    
+    # -------------------------
+    # BONSAI RAW NEURAL DATA
+    # -------------------------
+    has_bonsai = "bonsai" in h5 and "raw_data" in h5["bonsai"]
+
+    if has_bonsai:
+        raw_data = np.array(h5["bonsai"]["raw_data"])
+        raw_t_raw = [t.decode() for t in h5["bonsai"]["raw_timestamps"]]
+
+
 
 # ============================================================
 # TIME CONVERSION (GLOBAL T0)
@@ -94,6 +105,23 @@ def to_seconds(ts_raw):
 pos_t = to_seconds(pos_t_raw)
 step_t = to_seconds(step_t_raw)
 trial_t = to_seconds(trial_t_raw)
+
+if has_bonsai:
+    # Convert buffer timestamps to seconds
+    raw_buf_t = to_seconds(raw_t_raw)
+
+    n_buffers, samples_per_buffer, n_channels = raw_data.shape
+
+    # Build continuous time vector
+    dt = 1.0 / 20000.0  # <-- MUST match Bonsai sample rate
+    raw_t = (
+        raw_buf_t[:, None]
+        + np.arange(samples_per_buffer)[None, :] * dt
+    ).reshape(-1)
+
+    # Flatten raw data to (time, channels)
+    raw_flat = raw_data.reshape(-1, n_channels)
+
 
 # ============================================================
 # HELPER: SHADE TRIAL STATES
@@ -201,6 +229,37 @@ ax.set_ylabel("Position (logical steps)")
 ax.grid(True)
 ax.legend()
 plt.tight_layout()
+
+# ============================================================
+# FIGURE 4: RAW NEURAL DATA (BONSAI)
+# ============================================================
+
+if has_bonsai:
+
+    plt.figure(figsize=(15, 6))
+    ax = plt.gca()
+
+    # Shade trial structure (using trial timeline)
+    shade_trials(ax, trial_t, trial_state)
+
+
+    for ch in range(n_channels):
+        ax.plot(
+            raw_t,
+            raw_flat[:, ch],
+            lw=0.5,
+            label=f"Ch {ch}"
+        )
+
+    ax.set_title("Raw Neural Data (Bonsai)")
+    ax.set_xlabel("Time (s)")
+    ax.set_ylabel("Voltage + channel offset")
+    ax.grid(True)
+    ax.legend(loc="upper right", ncol=2)
+    plt.tight_layout()
+
+
+
 
 # ============================================================
 # ESCAPE HANDLER
