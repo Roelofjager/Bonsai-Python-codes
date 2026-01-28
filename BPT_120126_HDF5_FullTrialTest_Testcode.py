@@ -217,6 +217,7 @@ def begin_active_trial():
     trial_start_time = time.perf_counter()
     trial_success = False
     hold_start_time = None
+    safe_write(b"A")    # Signal one ling beep to the Arduino
 
 
 def end_trial(success: bool):
@@ -224,6 +225,7 @@ def end_trial(success: bool):
     trial_state = "REST"
     trial_success = False
     last_trial_end = time.perf_counter()
+    safe_write(b"a")  # Signal two shorter beeps to the Arduino
 
 
 def update_trial_logic():
