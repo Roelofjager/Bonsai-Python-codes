@@ -280,7 +280,7 @@ except Exception as e:
 def process_data(data=None):
     global header_printed
 
-    # OPTIONAL: Log Bonsai data (RE mode only)
+    # Log Bonsai data 
     if SAVE_NEURAL_DATA and data is not None:
         ts = datetime.now().isoformat(timespec="milliseconds")
         bonsai_time_log.append(ts)
