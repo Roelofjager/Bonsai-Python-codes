@@ -1,5 +1,4 @@
 # Py file that contains the trial implemented when the mouse is connected to the acquisition board
-from curses import meta
 import numpy as np
 import time
 import os
@@ -54,6 +53,31 @@ RECORDING_SPEC = "TESTMODE"
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 
 # ============================================================
+# --- NEURAL MODE ---
+# ============================================================
+
+SIMULATE_NEURAL_DATA = True   # True = fake firing rates, False = Bonsai buffers
+
+# ============================================================
+# --- TTL / REWARD SETTINGS ---
+# ============================================================
+
+EXPECT_TTL = False              # True if TTL stream is connected
+USE_TTL_FOR_SUCCESS = False    # If True, TTL defines success
+TTL_HIGH_THRESHOLD = 0.5
+TTL_DEBOUNCE_SAMPLES = 3
+SAVE_TTL_DATA = True
+
+# ============================================================
+# DRY RUN SWITCH
+# ============================================================
+DRY_RUN = False
+if DRY_RUN:
+    SIMULATE_NEURAL_DATA = True
+    EXPECT_TTL = False
+    USE_TTL_FOR_SUCCESS = False
+
+# ============================================================
 # --- TRIAL PARAMETERS ---
 # ============================================================
 
@@ -61,19 +85,6 @@ MAX_TRIAL_DURATION = 45.0
 HOLD_TIME_REQUIRED = 1.0
 REST_TIME = 10.0
 POSITION_TOLERANCE = 2
-
-# =========================
-# SUCCESS / REWARD SETTINGS
-# =========================
-
-USE_POSITION_FOR_SUCCESS = True
-USE_REWARD_FOR_SUCCESS   = False   # True when TTL defines success
-EXPECT_REWARD            = False   # True when lick port is connected
-
-# TTL / lick port parameters
-TTL_HIGH_THRESHOLD    = 0.5
-TTL_DEBOUNCE_SAMPLES  = 3
-SAVE_TTL_DATA         = True
 
 # ============================================================
 # --- INTERNAL STATE ---
@@ -90,22 +101,20 @@ thr_hi = np.zeros(NUM_CHANNELS)
 thr_lo = np.zeros(NUM_CHANNELS)
 _running_std = np.zeros(NUM_CHANNELS, dtype=float)
 
-# Raw Bonsai neural data logging
-bonsai_data_log = []
-bonsai_time_log = []
-
-
 viz_log = []                   
 fr_history = []
 thr_hi_history = []
 thr_lo_history = []
 time_history = []
 
-# TTL (lick port) logging
+# Raw neural buffer logging (LIVE neural mode only)
+raw_neural_log = []
+raw_neural_time_log = []
+
+# TTL (reward / lick port)
 ttl_data_log = []
 ttl_time_log = []
 
-# Reward detection state
 reward_detected = False
 last_reward_time = None
 
@@ -161,7 +170,12 @@ print("=========================================================================
 print("=== BMI HDF5 Test Script ===")
 print("=====================================================================================================================================")
 print("Test mode started.")
-print("Simulating neural activity...\n")
+if SIMULATE_NEURAL_DATA:
+    print("[MODE] Neural input: SIMULATED firing rates")
+else:
+    print("[MODE] Neural input: LIVE neural buffers (raw saved)")
+if DRY_RUN:
+    print("[MODE] DRY RUN mode enabled. Simulated neural data and no TTL.")
 print(f"[SETTINGS] Number of channels: {NUM_CHANNELS}")
 print(f"[SETTINGS] Initial calibration steps: {CALIB_STEPS}")
 print(f"[SETTINGS] Recalibration every {RECAL_INTERVAL} steps")
@@ -300,6 +314,19 @@ def compute_fr_from_data(data) -> np.ndarray:
 
     return fr_raw
 
+def get_firing_rate(data):
+    """
+    Unified firing-rate interface.
+    Returns firing rate per channel, regardless of data source.
+    """
+    if SIMULATE_NEURAL_DATA:
+        return simulate_fr()
+    if data is None:
+        return np.zeros(NUM_CHANNELS, dtype=float)
+    
+    return compute_fr_from_data(data)
+
+
 # ============================================================
 # --- TRIAL HELPERS ---
 # ============================================================
@@ -312,78 +339,84 @@ def choose_random_target():
 
 
 def begin_positioning():
-    global trial_state
+    global trial_state, reward_detected, last_reward_time
     trial_state = "POSITIONING"
+    reward_detected = False
+    last_reward_time = None
     print("=== NEW TRIAL ===")
     choose_random_target()
 
 
 def begin_active_trial():
     global trial_state, trial_start_time, trial_success, hold_start_time
+    global reward_detected, last_reward_time
     trial_state = "ACTIVE"
     trial_start_time = time.perf_counter()
     trial_success = False
     hold_start_time = None
 
+    # Hard reset of the reward variables
+    reward_detected = False
+    last_reward_time = None
+
 
 def end_trial(success: bool):
-    global trial_state, last_trial_end, trial_success, reward_detected
+    global trial_state, last_trial_end, trial_success
     trial_state = "REST"
     trial_success = False
-    reward_detected = False
     last_trial_end = time.perf_counter()
     safe_write(b"a")
 
 
 def update_trial_logic():
     global trial_state, trial_counter
-    global trial_success, hold_start_time, reward_detected
+    global trial_success, hold_start_time, last_trial_end
+    global reward_detected
+    global trial_start_time
 
     now = time.perf_counter()
 
-    # -------------------------
-    # REST
-    # -------------------------
+    # ------------------------------------------------------------
+    # REST → POSITIONING
+    # ------------------------------------------------------------
     if trial_state == "REST":
         if last_trial_end is None or (now - last_trial_end) >= REST_TIME:
             trial_counter += 1
             begin_positioning()
         return
 
-    # -------------------------
-    # ACTIVE
-    # -------------------------
+    # ------------------------------------------------------------
+    # ACTIVE: success / failure logic
+    # ------------------------------------------------------------
     if trial_state == "ACTIVE":
-
-        # Evaluate success components
+        # Position criterion
         position_ok = abs(motor_pos) <= POSITION_TOLERANCE
 
-        success_now = True
-        if USE_POSITION_FOR_SUCCESS:
-            success_now &= position_ok
-        if USE_REWARD_FOR_SUCCESS:
+        # Success criterion (position-only OR position+TTL)
+        success_now = position_ok
+        if USE_TTL_FOR_SUCCESS:
             success_now &= reward_detected
 
-        # Success logic with hold time
         if success_now:
             if not trial_success:
                 trial_success = True
                 hold_start_time = now
             elif (now - hold_start_time) >= HOLD_TIME_REQUIRED:
                 end_trial(success=True)
-                reward_detected = False  # consume reward
+                reward_detected = False  # consume TTL
                 print(f"[TRIAL] Trial {trial_counter} SUCCESS")
                 return
         else:
             trial_success = False
             hold_start_time = None
 
-        # Timeout failure
+        # Timeout
         if trial_start_time is not None and (now - trial_start_time) >= MAX_TRIAL_DURATION:
             end_trial(success=False)
             reward_detected = False
             print(f"[TRIAL] Trial {trial_counter} FAILURE")
             return
+
 
 def print_status(
     state,
@@ -413,16 +446,20 @@ def print_status(
     await_str = f"AWAIT = {int(awaiting)}"
     cmd_str   = f"CMD = {cmd:>1}"
 
+    # TTL / reward latch display
+    rew_str = f"REW = {int(reward_detected)}"
+
     line = (
         f"{state_str} "
         f"{trial_str} | {step_str} | {pos_str} | {tgt_str} | {d_str} | "
-        f"{dec_str} | {await_str} | {cmd_str}"
+        f"{dec_str} | {await_str} | {rew_str} | {cmd_str}"
     )
 
     if extra:
         line += f" | {extra}"
 
     print(line)
+
 
 # ============================================================
 # --- MOTOR STEP EXECUTION ---
@@ -450,20 +487,19 @@ def step_one_toward_target() -> str:
         return cmd.decode("ascii")
     return "X"
 
-# ========================
-# TTL BUFFER PROCESSING (Bonsai hook)
-# ========================
+# ============================================================
+# --- TTL BUFFER PROCESSING (Bonsai hook) ---
+# ============================================================
 
 def process_ttl(data):
     """
     Bonsai TTL Exec entry point.
-    Called independently of process_data().
+    Latches reward_detected until consumed by trial logic.
     """
     global reward_detected, last_reward_time
 
-    if not EXPECT_REWARD:
+    if not EXPECT_TTL:
         return
-
     if data is None:
         return
 
@@ -477,10 +513,14 @@ def process_ttl(data):
         ttl_data_log.append(arr.copy())
         ttl_time_log.append(ts)
 
-    high = arr > TTL_HIGH_THRESHOLD
-    if np.sum(high) >= TTL_DEBOUNCE_SAMPLES:
-        reward_detected = True
-        last_reward_time = ts
+    # Reward detection with debounce
+    if USE_TTL_FOR_SUCCESS and trial_state == "ACTIVE":
+        high = arr >= TTL_HIGH_THRESHOLD
+        if np.sum(high) >= TTL_DEBOUNCE_SAMPLES:
+            if not reward_detected:
+                print("[TTL] Reward detected")
+            reward_detected = True
+            last_reward_time = ts
 
 # ============================================================
 # --- MAIN PROCESS FUNCTION ---
@@ -491,15 +531,20 @@ def process_data(data):
     global header_printed
     global trial_state, trial_counter, awaiting_step
 
-    # Save raw Bonsai neural data
-    if data is not None:
-        bonsai_data_log.append(np.asarray(data).copy())
-        bonsai_time_log.append(datetime.now().isoformat(timespec="milliseconds"))
-
     # ------------------------------------------------------------
     # Always read Arduino first
     # ------------------------------------------------------------
     read_arduino_messages()
+
+    # ------------------------------------------------------------
+    # Raw neural data logging (LIVE mode only)
+    # ------------------------------------------------------------
+    if (not SIMULATE_NEURAL_DATA) and (data is not None):
+        raw_neural_log.append(np.asarray(data).copy())
+        raw_neural_time_log.append(
+            datetime.now().isoformat(timespec="milliseconds")
+        )
+
 
     cmd_sent = "-"
     decision_val = None
@@ -526,10 +571,10 @@ def process_data(data):
     # ------------------------------------------------------------
     if not header_printed:
         print(
-            "STATE      TRIAL | STEP | POS  | TGT  | D   | DEC    | AWAIT | CMD"
+            "STATE      TRIAL | STEP | POS  | TGT  | D   | DEC    | AWAIT | REW |CMD"
         )
         print(
-            "-------------------------------------------------------------------"
+            "------------------------------------------------------------------------"
         )
         header_printed = True
 
@@ -594,7 +639,7 @@ def process_data(data):
     # ACTIVE or CALIBRATING: simulate firing rates
     # ------------------------------------------------------------
     step_count += 1
-    fr_raw = compute_fr_from_data(data)
+    fr_raw = get_firing_rate(data)
     ema_fr[:] = fr_raw if step_count == 1 else (
         EMA_ALPHA * fr_raw + (1 - EMA_ALPHA) * ema_fr
     )
@@ -730,29 +775,17 @@ def finalize():
         meta.attrs["selected_channels"] = SELECTED_CHANNELS
         meta.attrs["num_channels"] = NUM_CHANNELS
         meta.attrs["script"] = "BMI_Live_Acquisition"
-        meta.attrs["use_reward_for_success"] = USE_REWARD_FOR_SUCCESS
-        meta.attrs["expect_reward"] = EXPECT_REWARD
+        meta.attrs["simulate_neural_data"] = SIMULATE_NEURAL_DATA
+        meta.attrs["neural_control_source"] = (
+            "SIMULATED_FR" if SIMULATE_NEURAL_DATA else "LIVE_NEURAL_BUFFERS"
+        )
+        meta.attrs["raw_neural_saved"] = not SIMULATE_NEURAL_DATA
+        meta.attrs["expect_ttl"] = EXPECT_TTL
+        meta.attrs["use_ttl_for_success"] = USE_TTL_FOR_SUCCESS
         meta.attrs["ttl_high_threshold"] = TTL_HIGH_THRESHOLD
         meta.attrs["ttl_debounce_samples"] = TTL_DEBOUNCE_SAMPLES
-        meta.attrs["neural_data_recorded"] = True
-        meta.attrs["control_mode"] = "BMI_LIVE"
-
-        
-
-        # ------------------------------------------------
-        # Raw Bonsai neural data
-        # ------------------------------------------------
-        if bonsai_data_log:
-            raw = np.stack(bonsai_data_log, axis=0)
-            h5.create_dataset("bonsai/raw_data", data=raw)
-
-            dt = h5py.string_dtype("utf-8")
-            h5.create_dataset(
-                "bonsai/raw_timestamps",
-                data=np.array(bonsai_time_log, dtype=dt)
-            )
-
-
+        meta.attrs["dry_run"] = DRY_RUN
+        # ------------------------------------------------------------
 
         h5.create_dataset("firing_rate", data=np.array(fr_history))
         h5.create_dataset("thr_hi_hist", data=np.array(thr_hi_history))
@@ -775,16 +808,32 @@ def finalize():
         grp_viz.create_dataset("thr_hi", data=np.array([v["thr_hi"] for v in viz_log]))
         grp_viz.create_dataset("thr_lo", data=np.array([v["thr_lo"] for v in viz_log]))
 
-        # ------------------------------------------------
-        # TTL data (lick port)
-        # ------------------------------------------------
+        # ------------------------------------------------------------
+        # Raw neural data (only if LIVE neural mode)
+        # ------------------------------------------------------------
+        if (not SIMULATE_NEURAL_DATA) and raw_neural_log:
+            raw = np.stack(raw_neural_log, axis=0)
+            h5.create_dataset("neural/raw_buffers", data=raw)
+
+            dt = h5py.string_dtype(encoding="utf-8")
+            h5.create_dataset(
+                "neural/raw_timestamps",
+                data=np.array(raw_neural_time_log, dtype=dt)
+            )
+        
+        # ------------------------------------------------------------
+        # TTL data
+        # ------------------------------------------------------------
         if SAVE_TTL_DATA and ttl_data_log:
             ttl = np.stack(ttl_data_log, axis=0)
-            h5.create_dataset("bonsai/ttl_data", data=ttl)
+            h5.create_dataset("ttl/data", data=ttl)
+
+            dt = h5py.string_dtype(encoding="utf-8")
             h5.create_dataset(
-                "bonsai/ttl_timestamps",
+                "ttl/timestamps",
                 data=np.array(ttl_time_log, dtype=dt)
             )
+
 
 
     if arduino is not None and serial_alive:
