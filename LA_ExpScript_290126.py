@@ -71,7 +71,7 @@ SAVE_TTL_DATA = True
 # ============================================================
 # DRY RUN SWITCH
 # ============================================================
-DRY_RUN = False
+DRY_RUN = True
 if DRY_RUN:
     SIMULATE_NEURAL_DATA = True
     EXPECT_TTL = False
@@ -526,7 +526,7 @@ def process_ttl(data):
 # --- MAIN PROCESS FUNCTION ---
 # ============================================================
 
-def process_data(data):
+def process_data(data=None):   
     global step_count, last_recal_step, target_pos, ema_fr
     global header_printed
     global trial_state, trial_counter, awaiting_step

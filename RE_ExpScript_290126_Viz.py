@@ -12,7 +12,7 @@ from datetime import datetime
 # USER SETTINGS
 # ============================================================
 
-BASE_PATH = r"\\freenasc\WhiskerStore\Users\Roelof\Tests December 8\Results"
+BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
 RECORDING_SPEC = "ROTARY_ENCODER_TRIALS"
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 FILE_PATH = f"{BASE_PATH}\\{FILE_NAME}"
