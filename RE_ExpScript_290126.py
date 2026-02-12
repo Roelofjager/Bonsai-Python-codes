@@ -44,6 +44,19 @@ TTL_DEBOUNCE_SAMPLES  = 3     # minimum high samples in buffer to count as rewar
 SAVE_TTL_DATA         = True  # save raw TTL buffers
 
 # =========================
+# REWARD DELIVERY (Arduino solenoid via relay; Arduino controls duration)
+# =========================
+
+ENABLE_REWARD = True
+
+# Reward gate condition during ACTIVE:
+# "POSITION" -> reward allowed when position criterion met
+# "LICK"     -> reward allowed when lick detected
+# "BOTH"     -> reward allowed only when both are true
+REWARD_GATE_MODE = "POSITION"   # "LICK" or "BOTH"
+
+
+# =========================
 # INTERNAL STATE
 # =========================
 
@@ -74,6 +87,14 @@ ttl_time_log = []
 reward_detected = False
 last_reward_time = None  # ISO timestamp string
 
+# Reward delivery latch (one per trial)
+reward_delivered = False
+
+# Lick detection latch (set by Bonsai; independent of TTL success flag)
+lick_detected = False
+last_lick_time = None
+
+
 trial_state = "REST"
 trial_counter = 0
 trial_start_time = None
@@ -100,6 +121,23 @@ def safe_write(payload: bytes) -> bool:
     except Exception:
         serial_alive = False
         return False
+
+def deliver_reward() -> bool:
+    """
+    Trigger solenoid reward. Arduino enforces fixed duration.
+    """
+    if not ENABLE_REWARD:
+        return False
+    return safe_write(b"W")
+
+def reward_gate_is_open(position_ok: bool) -> bool:
+    if REWARD_GATE_MODE == "POSITION":
+        return position_ok
+    elif REWARD_GATE_MODE == "LICK":
+        return lick_detected
+    elif REWARD_GATE_MODE == "BOTH":
+        return position_ok and lick_detected
+    return False
 
 def set_mode_encoder():
     safe_write(b"R\n")
@@ -172,14 +210,20 @@ def choose_random_start_target():
 def begin_positioning():
     global trial_state, start_target, trial_success, hold_start_time
     global reward_detected, last_reward_time
+    global reward_delivered, lick_detected, last_lick_time
 
     trial_state = "POSITIONING"
     trial_success = False
     hold_start_time = None
 
-    # Reset reward latch at start of each trial
+    # Reset TTL reward latch at start of each trial
     reward_detected = False
     last_reward_time = None
+
+    # NEW: reset per-trial reward/lick latches
+    reward_delivered = False
+    lick_detected = False
+    last_lick_time = None
 
     start_target = choose_random_start_target()
     set_mode_bmi()
@@ -188,25 +232,40 @@ def begin_positioning():
     print("[STATE] POSITIONING")
     print(f"[POSITIONING] Target = {start_target}")
 
+
 def begin_active_trial():
     global trial_state, trial_start_time, trial_success, hold_start_time
+    global reward_delivered, lick_detected, last_lick_time
     trial_state = "ACTIVE"
     trial_start_time = time.perf_counter()
     trial_success = False
     hold_start_time = None
 
+    # Reset per-trial latches at ACTIVE entry too (extra safety)
+    reward_delivered = False
+    lick_detected = False
+    last_lick_time = None
+
     set_mode_encoder()
+    safe_write(b"A")  # NEW: active enter beep
     print("[STATE] ACTIVE")
     print("[ACTIVE] Mouse controls encoder")
 
+
 def end_trial(success: bool):
-    global trial_state, last_trial_end
+    global trial_state, last_trial_end, trial_success, hold_start_time
     trial_state = "REST"
     last_trial_end = time.perf_counter()
 
+    trial_success = False
+    hold_start_time = None
+
+    safe_write(b"a")
     set_mode_lock()
     print("[STATE] REST")
     print(f"[TRIAL {trial_counter}] {'SUCCESS' if success else 'FAILURE'}")
+
+
 
 def step_one_toward_start_target():
     global awaiting_step, last_cmd_time
@@ -239,6 +298,7 @@ def step_one_toward_start_target():
 def update_trial_logic():
     global trial_counter, trial_success, hold_start_time
     global reward_detected
+    global reward_delivered, lick_detected
 
     now = time.perf_counter()
 
@@ -269,8 +329,19 @@ def update_trial_logic():
                 trial_success = True
                 hold_start_time = now
             elif (now - hold_start_time) >= HOLD_TIME_REQUIRED:
+                # reward gating + one-shot latch
+                if (not reward_delivered) and reward_gate_is_open(position_ok):
+                    if deliver_reward():
+                        reward_delivered = True
+                        print("[REWARD] Delivered reward for successful trial")
+                    else:
+                        print("[REWARD] Failed to deliver reward (serial issue)")
+                
                 end_trial(True)
+
+                # Consume latches
                 reward_detected = False  # consume reward
+                lick_detected = False    # consume lick detection
         else:
             trial_success = False
             hold_start_time = None
@@ -278,6 +349,8 @@ def update_trial_logic():
         if (now - trial_start_time) >= MAX_TRIAL_DURATION:
             end_trial(False)
             reward_detected = False
+            lick_detected = False
+            reward_delivered = False
 
 # =========================
 # STATUS PRINTING
@@ -289,6 +362,8 @@ def print_status_line(cmd_sent="-"):
 
     # Show reward latch state compactly
     rew = int(reward_detected)
+    lick = int(lick_detected)
+    deliv = int(reward_delivered)
 
     print(
         f"[{trial_state:<10}] "
@@ -298,6 +373,8 @@ def print_status_line(cmd_sent="-"):
         f"D={delta:+3d} | "
         f"AWAIT={int(awaiting_step)} | "
         f"REW={rew} | "
+        f"LICK={lick} | "
+        f"DEL={deliv} | "
         f"CMD={cmd_sent}"
     )
 
@@ -331,8 +408,9 @@ def process_data(data=None):
     read_arduino_messages()
 
     if not header_printed:
-        print("STATE       TRIAL | POS  | TGT  | D   | AWAIT | REW | CMD")
-        print("----------------------------------------------------------")
+        print("STATE       TRIAL | POS  | TGT  | D   | AWAIT | REW | LICK | DEL | CMD")
+        print("-----------------------------------------------------------------------")
+
         header_printed = True
 
     cmd_sent = "-"
@@ -352,7 +430,10 @@ def process_data(data=None):
             start_target,
             active_target,
             int(reward_detected),
-            last_reward_time if last_reward_time is not None else ""
+            last_reward_time if last_reward_time is not None else "",
+            int(lick_detected),
+            last_lick_time if last_lick_time is not None else "",
+            int(reward_delivered)
         )
     )
 
@@ -392,6 +473,22 @@ def process_ttl(data):
             print("[REWARD] Detected reward TTL signal")
         reward_detected = True
         last_reward_time = ts
+
+def process_lick(data=None):
+    """
+    Bonsai hook for lick detection.
+    Call this when a lick is detected; latches lick_detected.
+    """
+    global lick_detected, last_lick_time
+
+    if data is None:
+        return
+
+    if not lick_detected:
+        print("[LICK] Detected")
+
+    lick_detected = True
+    last_lick_time = datetime.now().isoformat(timespec="milliseconds")
 
 # =========================
 # FINALIZE
@@ -440,7 +537,7 @@ def finalize():
             motor.create_dataset("dir_switch_dir", data=np.array(d))
 
         if trial_log:
-            t, c, s, p, st, at, rew, rwt = zip(*trial_log)
+            t, c, s, p, st, at, rew, rwt, lick, lwt, deliv = zip(*trial_log)
             trial = h5.create_group("trial")
             trial.create_dataset("t", data=np.array(t, dtype=dt_str))
             trial.create_dataset("counter", data=np.array(c))
@@ -450,6 +547,9 @@ def finalize():
             trial.create_dataset("active_target", data=np.array(at))
             trial.create_dataset("reward_detected", data=np.array(rew, dtype=int))
             trial.create_dataset("reward_time", data=np.array(rwt, dtype=dt_str))
+            trial.create_dataset("lick_detected", data=np.array(lick, dtype=int))
+            trial.create_dataset("lick_time", data=np.array(lwt, dtype=dt_str))
+            trial.create_dataset("reward_delivered", data=np.array(deliv, dtype=int))
 
         # ------------------------------------------------
         # Raw Bonsai neural data (RE mode, optional)

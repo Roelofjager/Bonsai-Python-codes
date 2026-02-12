@@ -69,6 +69,18 @@ TTL_DEBOUNCE_SAMPLES = 3
 SAVE_TTL_DATA = True
 
 # ============================================================
+# --- REWARD DELIVERY (Arduino relay/solenoid) ---
+# ============================================================
+
+ENABLE_REWARD = True
+
+# What must be true (in ACTIVE) for reward to be delivered?
+# "POSITION" -> reward based on position criterion
+# "LICK"     -> reward based on lick detection
+# "BOTH"     -> reward requires both position AND lick
+REWARD_GATE_MODE = "POSITION"   # "LICK" or "BOTH"
+
+# ============================================================
 # DRY RUN SWITCH
 # ============================================================
 DRY_RUN = True
@@ -117,6 +129,14 @@ ttl_time_log = []
 
 reward_detected = False
 last_reward_time = None
+
+# Reward: delivered once per trial (Python-side latch)
+reward_delivered = False
+
+# Lick detection: set True by Bonsai, latched until consumed/reset
+lick_detected = False
+last_lick_time = None
+
 
 # Motor: Arduino is source of truth
 motor_pos = 0
@@ -207,6 +227,29 @@ def safe_write(payload: bytes) -> bool:
         return True
     except Exception:
         serial_alive = False
+        return False
+
+def deliver_reward() -> bool:
+    """
+    Trigger reward on Arduino (fixed duration handled on Arduino).
+    Returns True if command was successfully written.
+    """
+    if not ENABLE_REWARD:
+        return False
+    return safe_write(b"W")
+
+def reward_gate_is_open(position_ok: bool) -> bool:
+    """
+    Decide whether reward is allowed this moment.
+    """
+    if REWARD_GATE_MODE == "POSITION":
+        return position_ok
+    elif REWARD_GATE_MODE == "LICK":
+        return lick_detected
+    elif REWARD_GATE_MODE == "BOTH":
+        return position_ok and lick_detected
+    else:
+        # fail-safe
         return False
 
 
@@ -340,24 +383,42 @@ def choose_random_target():
 
 def begin_positioning():
     global trial_state, reward_detected, last_reward_time
+    global reward_delivered, lick_detected, last_lick_time
+
     trial_state = "POSITIONING"
+
+    # Reset TTL latch
     reward_detected = False
     last_reward_time = None
+
+    # NEW: reset per-trial reward + lick latches
+    reward_delivered = False
+    lick_detected = False
+    last_lick_time = None
+
     print("=== NEW TRIAL ===")
     choose_random_target()
+
 
 
 def begin_active_trial():
     global trial_state, trial_start_time, trial_success, hold_start_time
     global reward_detected, last_reward_time
+    global reward_delivered, lick_detected, last_lick_time
+
     trial_state = "ACTIVE"
     trial_start_time = time.perf_counter()
     trial_success = False
     hold_start_time = None
 
-    # Hard reset of the reward variables
+    # Hard reset of TTL reward variables
     reward_detected = False
     last_reward_time = None
+
+    # NEW: also reset reward/lick latches at ACTIVE entry
+    reward_delivered = False
+    lick_detected = False
+    last_lick_time = None
 
 
 def end_trial(success: bool):
@@ -373,6 +434,7 @@ def update_trial_logic():
     global trial_success, hold_start_time, last_trial_end
     global reward_detected
     global trial_start_time
+    global reward_delivered, lick_detected
 
     now = time.perf_counter()
 
@@ -402,8 +464,17 @@ def update_trial_logic():
                 trial_success = True
                 hold_start_time = now
             elif (now - hold_start_time) >= HOLD_TIME_REQUIRED:
+                # NEW: reward gating + one-shot latch
+                if (not reward_delivered) and reward_gate_is_open(position_ok):
+                    if deliver_reward():
+                        reward_delivered = True
+
                 end_trial(success=True)
-                reward_detected = False  # consume TTL
+
+                # consume latches after trial end
+                reward_detected = False
+                lick_detected = False
+
                 print(f"[TRIAL] Trial {trial_counter} SUCCESS")
                 return
         else:
@@ -414,6 +485,8 @@ def update_trial_logic():
         if trial_start_time is not None and (now - trial_start_time) >= MAX_TRIAL_DURATION:
             end_trial(success=False)
             reward_detected = False
+            lick_detected = False
+            reward_delivered = False
             print(f"[TRIAL] Trial {trial_counter} FAILURE")
             return
 
@@ -448,11 +521,13 @@ def print_status(
 
     # TTL / reward latch display
     rew_str = f"REW = {int(reward_detected)}"
+    lick_str = f"LICK = {int(lick_detected)}"
+    deliv_str = f"DEL = {int(reward_delivered)}"
 
     line = (
         f"{state_str} "
         f"{trial_str} | {step_str} | {pos_str} | {tgt_str} | {d_str} | "
-        f"{dec_str} | {await_str} | {rew_str} | {cmd_str}"
+        f"{dec_str} | {await_str} | {rew_str} | {lick_str} | {deliv_str} | {cmd_str}"
     )
 
     if extra:
@@ -522,6 +597,24 @@ def process_ttl(data):
             reward_detected = True
             last_reward_time = ts
 
+def process_lick(data=None):
+    """
+    Bonsai hook for lick detection.
+    Call this from Bonsai when a lick is detected.
+    Latches lick_detected until consumed/reset.
+    """
+    global lick_detected, last_lick_time
+
+    if data is None:
+        return
+
+    # Any call counts as a lick event (simple + robust)
+    if not lick_detected:
+        print("[LICK] Detected")
+
+    lick_detected = True
+    last_lick_time = datetime.now().isoformat(timespec="milliseconds")
+
 # ============================================================
 # --- MAIN PROCESS FUNCTION ---
 # ============================================================
@@ -564,18 +657,19 @@ def process_data(data=None):
         "decision": 0.0,
         "cmd": "-",
         "awaiting_step": awaiting_step,
+        "lick_detected": lick_detected,
+        "last_lick_time": last_lick_time if last_lick_time is not None else "",
+        "reward_delivered": reward_delivered,
     }
+
 
     # ------------------------------------------------------------
     # Print header once
     # ------------------------------------------------------------
     if not header_printed:
-        print(
-            "STATE      TRIAL | STEP | POS  | TGT  | D   | DEC    | AWAIT | REW |CMD"
-        )
-        print(
-            "------------------------------------------------------------------------"
-        )
+        print("STATE      TRIAL | STEP | POS  | TGT  | D   | DEC    | AWAIT | REW | LICK | DEL | CMD")
+        print("--------------------------------------------------------------------------------------")
+
         header_printed = True
 
     # ------------------------------------------------------------
@@ -614,6 +708,10 @@ def process_data(data=None):
 
         viz_snapshot["cmd"] = cmd_sent
         viz_snapshot["trial_state"] = trial_state
+        viz_snapshot["lick_detected"] = lick_detected
+        viz_snapshot["last_lick_time"] = last_lick_time if last_lick_time is not None else ""
+        viz_snapshot["reward_delivered"] = reward_delivered
+
         viz_log.append(viz_snapshot)
         return [float(np.mean(ema_fr))]
 
@@ -631,6 +729,10 @@ def process_data(data=None):
             awaiting=awaiting_step,
             cmd=cmd_sent
         )
+
+        viz_snapshot["lick_detected"] = lick_detected
+        viz_snapshot["last_lick_time"] = last_lick_time if last_lick_time is not None else ""
+        viz_snapshot["reward_delivered"] = reward_delivered
 
         viz_log.append(viz_snapshot)
         return [float(np.mean(ema_fr))]
@@ -683,6 +785,9 @@ def process_data(data=None):
             extra=extra
         )
 
+        viz_snapshot["lick_detected"] = lick_detected
+        viz_snapshot["last_lick_time"] = last_lick_time if last_lick_time is not None else ""
+        viz_snapshot["reward_delivered"] = reward_delivered
         viz_snapshot["trial_state"] = trial_state
         viz_log.append(viz_snapshot)
         return [float(np.mean(ema_fr))]
@@ -750,6 +855,10 @@ def process_data(data=None):
         "thr_lo": thr_lo.copy(),
         "target_pos": target_pos,
         "awaiting_step": awaiting_step,
+        "trial_counter": trial_counter,
+        "lick_detected": lick_detected,
+        "last_lick_time": last_lick_time if last_lick_time is not None else "",
+        "reward_delivered": reward_delivered,
     })
 
     viz_log.append(viz_snapshot)
@@ -807,6 +916,12 @@ def finalize():
         grp_viz.create_dataset("ema_fr", data=np.array([v["ema_fr"] for v in viz_log]))
         grp_viz.create_dataset("thr_hi", data=np.array([v["thr_hi"] for v in viz_log]))
         grp_viz.create_dataset("thr_lo", data=np.array([v["thr_lo"] for v in viz_log]))
+        grp_viz.create_dataset("lick_detected", data=[int(v["lick_detected"]) for v in viz_log])
+
+        grp_viz.create_dataset("last_lick_time", data=np.array([v["last_lick_time"] for v in viz_log], dtype=dt))
+
+        grp_viz.create_dataset("reward_delivered", data=[int(v["reward_delivered"]) for v in viz_log])
+
 
         # ------------------------------------------------------------
         # Raw neural data (only if LIVE neural mode)
