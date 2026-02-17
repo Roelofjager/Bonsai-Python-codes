@@ -174,7 +174,8 @@ def read_arduino_messages():
 
             elif line.startswith("STEP:"):
                 parts = line.split()
-                direction = int(parts[0].split(":")[1])
+                direction_token = parts[0].split(":", 1)[1]   # "F" or "B"
+                direction = +1 if direction_token == "F" else -1
                 pos_val = None
                 src = None
 
@@ -184,8 +185,11 @@ def read_arduino_messages():
                     elif p.startswith("SRC:"):
                         src = p.split(":")[1]
 
-                motor_pos = pos_val
-                position_log.append((ts, motor_pos))
+                # Only update motor_pos if POS was actually found
+                if pos_val is not None:
+                    motor_pos = pos_val
+                    position_log.append((ts, motor_pos))
+
                 step_log.append((ts, direction, pos_val, src))
                 awaiting_step = False
 
@@ -302,18 +306,20 @@ def update_trial_logic():
 
     now = time.perf_counter()
 
+    cmd_sent = "-"
+
     if trial_state == "REST":
         set_mode_lock()
         if last_trial_end is None or (now - last_trial_end) >= REST_TIME:
             trial_counter += 1
             begin_positioning()
-        return
+        return cmd_sent
 
     if trial_state == "POSITIONING":
-        step_one_toward_start_target()
+        cmd_sent = step_one_toward_start_target()
         if motor_pos == start_target:
             begin_active_trial()
-        return
+        return cmd_sent
 
     if trial_state == "ACTIVE":
         position_ok = abs(motor_pos - active_target) <= POSITION_TOLERANCE
@@ -351,6 +357,8 @@ def update_trial_logic():
             reward_detected = False
             lick_detected = False
             reward_delivered = False
+        
+    return cmd_sent
 
 # =========================
 # STATUS PRINTING
@@ -391,6 +399,30 @@ try:
 except Exception as e:
     print("[SERIAL][ERROR]", e)
 
+# ============================================================
+# --- STARTUP PRINT BLOCK ---
+# ============================================================
+
+print("\n")
+print("=====================================================================================================================================")
+print("=== RE HDF5 Test Script ===")
+print("=====================================================================================================================================")
+print("Test mode started.")
+print(f"[SETTINGS] Travel range: ±{MAX_TRAVEL} steps from center")
+print(f"[SETTINGS] Trial duration: {MAX_TRIAL_DURATION} s")
+print(f"[SETTINGS] Hold time required for success: {HOLD_TIME_REQUIRED} s")
+print(f"[SETTINGS] Position tolerance for success: ±{POSITION_TOLERANCE} steps")
+print(f"[SETTINGS] Reward gate mode: {REWARD_GATE_MODE}")
+print(f"[INIT] Motor starting position (Python default): {motor_pos}")
+if SAVE_NEURAL_DATA:
+    print("[INIT] Neural data will be saved (RE mode: Bonsai data passthrough)")
+if arduino and serial_alive:
+    print(f"[SERIAL] Arduino connected on {PORT} at {BAUD} baud.")
+else:
+    print("[SERIAL] Arduino not connected.")
+print("[SERIAL] Using Rotary Encoder mode.")
+print("===========================================================================================\n")
+
 # =========================
 # MAIN PROCESS (Bonsai hook)
 # =========================
@@ -412,12 +444,8 @@ def process_data(data=None):
         print("-----------------------------------------------------------------------")
 
         header_printed = True
-
-    cmd_sent = "-"
-    if trial_state == "POSITIONING":
-        cmd_sent = step_one_toward_start_target()
-
-    update_trial_logic()
+                                
+    cmd_sent = update_trial_logic()
     print_status_line(cmd_sent)
 
     ts = datetime.now().isoformat(timespec="milliseconds")

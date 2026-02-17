@@ -261,6 +261,25 @@ def read_arduino_messages():
     try:
         while arduino.in_waiting > 0:
             line = arduino.readline().decode(errors="ignore").strip()
+
+            if line.startswith("STEP:"):
+                # Example: "STEP:F POS:12 SRC:BMI"
+                parts = line.split()
+                # Extract POS value if present
+                for p in parts:
+                    if p.startswith("POS:"):
+                        try:
+                            pos_val = int(p.split(":", 1)[1])
+                            last_motor_pos = motor_pos
+                            motor_pos = pos_val
+                        except Exception:
+                            pass
+                        break
+
+                # A STEP line means the command was accepted, so we are no longer "awaiting"
+                awaiting_step = False
+                continue
+
             if line.startswith("POS:"):
                 try:
                     pos_val = int(line.split(":", 1)[1])
@@ -270,6 +289,13 @@ def read_arduino_messages():
                 motor_pos = pos_val
                 if last_motor_pos is None or motor_pos != last_motor_pos:
                     awaiting_step = False
+            
+            if line.startswith("LIMIT:"):
+                # Move command was rejected by Arduino (no motion will happen),
+                # so unblock the stepping logic.
+                awaiting_step = False
+                continue
+
     except Exception:
         serial_alive = False
 
