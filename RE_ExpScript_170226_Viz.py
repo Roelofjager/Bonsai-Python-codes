@@ -417,6 +417,42 @@ if has_ttl:
     plt.tight_layout()
 
 # ============================================================
+# FIGURE 7: COMBINED VIEW (motor position + step markers)
+# ============================================================
+
+plt.figure(figsize=(15, 6))
+ax = plt.gca()
+
+shade_trials(ax, trial_t, trial_state)
+
+ax.step(pos_t, pos, where="post", lw=2, color="black", label="Motor position")
+
+if has_steps:
+    fwd = step_dir > 0
+    bwd = step_dir < 0
+    ax.scatter(step_t[fwd], step_pos[fwd], marker="^", color="green", s=70, label="Forward step")
+    ax.scatter(step_t[bwd], step_pos[bwd], marker="v", color="red", s=70, label="Backward step")
+
+ax.axhline(0, color="gray", lw=1)
+ax.axhline(+MAX_TRAVEL, color="crimson", lw=1.2, ls=":", label="Travel limit")
+ax.axhline(-MAX_TRAVEL, color="crimson", lw=1.2, ls=":")
+
+ax.plot(trial_t, trial_start_target, "--", color="steelblue", label="Start target")
+if np.any(trial_active_target != 0):
+    ax.plot(trial_t, trial_active_target, ":", color="darkgreen", label="Active target")
+
+mark_trial_ends(ax)
+mark_limits(ax)
+
+ax.set_title("Motor Position, Encoder Steps, and Trial Structure")
+ax.set_xlabel("Time (s)")
+ax.set_ylabel("Position (logical steps)")
+ax.grid(True)
+ax.legend()
+plt.tight_layout()
+
+
+# ============================================================
 # ESCAPE HANDLER
 # ============================================================
 

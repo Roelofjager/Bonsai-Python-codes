@@ -174,8 +174,19 @@ def read_arduino_messages():
 
             elif line.startswith("STEP:"):
                 parts = line.split()
-                direction_token = parts[0].split(":", 1)[1]   # "F" or "B"
-                direction = +1 if direction_token == "F" else -1
+                
+                direction_token = parts[0].split(":", 1)[1].strip()  # e.g. "F", "B", "1", "-1"
+                if direction_token in ("F", "1", "+1"):
+                    direction = +1
+                elif direction_token in ("B", "-1"):
+                    direction = -1
+                else:
+                    # fallback: try int, otherwise treat unknown as 0
+                    try:
+                        direction = +1 if int(direction_token) > 0 else -1
+                    except Exception:
+                        direction = 0
+
                 pos_val = None
                 src = None
 
@@ -251,7 +262,7 @@ def begin_active_trial():
     last_lick_time = None
 
     set_mode_encoder()
-    safe_write(b"A")  # NEW: active enter beep
+    # safe_write(b"A")  # NEW: active enter beep
     print("[STATE] ACTIVE")
     print("[ACTIVE] Mouse controls encoder")
 
@@ -264,7 +275,7 @@ def end_trial(success: bool):
     trial_success = False
     hold_start_time = None
 
-    safe_write(b"a")
+    # safe_write(b"a")
     set_mode_lock()
     print("[STATE] REST")
     print(f"[TRIAL {trial_counter}] {'SUCCESS' if success else 'FAILURE'}")
