@@ -1,0 +1,368 @@
+import numpy as np
+import matplotlib.pyplot as plt
+import h5py
+import matplotlib.cm as cm
+from datetime import datetime
+
+# ============================================================
+# --- USER SETTINGS ---
+# ============================================================
+
+BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
+RECORDING_SPEC = "TESTMODE"
+FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
+FILE_PATH = f"{BASE_PATH}\\{FILE_NAME}"
+
+SAMPLE_RATE = 20000.0  # Hz (used for raw buffer unpacking)
+
+STATE_COLORS = {
+    "CALIBRATING": "lightgray",
+    "CALIB": "lightgray",     # your script prints CALIB, viz stores CALIBRATING/REST/...
+    "REST": "whitesmoke",
+    "POSITIONING": "lemonchiffon",
+    "ACTIVE": "honeydew",
+}
+
+# ============================================================
+# --- HELPERS ---
+# ============================================================
+
+def make_colors(n, cmap_name):
+    cmap = cm.get_cmap(cmap_name, n)
+    return [cmap(i) for i in range(n)]
+
+def parse_iso_list(raw_list):
+    # raw_list may be bytes[] or str[]
+    out = []
+    for x in raw_list:
+        if isinstance(x, bytes):
+            out.append(x.decode())
+        else:
+            out.append(str(x))
+    return out
+
+def to_seconds_from_t0(ts_raw, t0):
+    return np.array([(datetime.fromisoformat(t) - t0).total_seconds() for t in ts_raw], dtype=float)
+
+def shade_trial_states(ax, t, states):
+    if len(t) == 0 or len(states) == 0:
+        return
+    start = 0
+    for i in range(1, len(states)):
+        if states[i] != states[i - 1]:
+            ax.axvspan(
+                t[start], t[i],
+                color=STATE_COLORS.get(states[i - 1], "white"),
+                alpha=0.3
+            )
+            start = i
+    ax.axvspan(
+        t[start], t[-1],
+        color=STATE_COLORS.get(states[-1], "white"),
+        alpha=0.3
+    )
+
+# ============================================================
+# --- LOAD DATA ---
+# ============================================================
+
+with h5py.File(FILE_PATH, "r") as h5:
+    meta = h5["meta"]
+    viz = h5["viz"]
+
+    # Core viz datasets
+    trial_state = parse_iso_list(viz["trial_state"][:])
+    trial_counter = np.array(viz["trial_counter"][:], dtype=int)
+
+    ema_fr = np.array(viz["ema_fr"][:], dtype=float)
+    thr_hi = np.array(viz["thr_hi"][:], dtype=float)
+    thr_lo = np.array(viz["thr_lo"][:], dtype=float)
+
+    motor_pos = np.array(viz["motor_pos"][:], dtype=int)
+    target_pos = np.array(viz["target_pos"][:], dtype=int)
+    decision = np.array(viz["decision"][:], dtype=float)
+    awaiting_step = np.array(viz["awaiting_step"][:], dtype=int).astype(bool)
+
+    # NEW in updated LA script
+    has_cmd = "cmd" in viz
+    cmd = parse_iso_list(viz["cmd"][:]) if has_cmd else None
+
+    has_rew = "reward_detected" in viz
+    reward_detected = np.array(viz["reward_detected"][:], dtype=int) if has_rew else None
+
+    has_lick = "lick_detected" in viz
+    lick_detected = np.array(viz["lick_detected"][:], dtype=int) if has_lick else None
+
+    has_lick_time = "last_lick_time" in viz
+    last_lick_time = parse_iso_list(viz["last_lick_time"][:]) if has_lick_time else None
+
+    has_del = "reward_delivered" in viz
+    reward_delivered = np.array(viz["reward_delivered"][:], dtype=int) if has_del else None
+
+    # For firing rate labeling
+    NUM_CHANNELS = ema_fr.shape[1]
+    SELECTED_CHANNELS = list(meta.attrs.get("selected_channels", list(range(NUM_CHANNELS))))
+
+    # Time axis (NEW: use real timestamps instead of index if available)
+    has_ts = "timestamps" in h5
+    if has_ts:
+        ts_raw = parse_iso_list(h5["timestamps"][:])
+        t0 = datetime.fromisoformat(ts_raw[0])
+        t = to_seconds_from_t0(ts_raw, t0)
+    else:
+        t = np.arange(len(trial_state), dtype=float)
+
+    # Optional: motor sampled position (from motor group)
+    has_motor_sampled = "motor" in h5 and "sampled_position" in h5["motor"]
+    motor_sampled = np.array(h5["motor"]["sampled_position"][:], dtype=int) if has_motor_sampled else None
+
+    # Optional: trial end reasons + motor step/limit events (NEW)
+    has_trial_end = "trial" in h5 and "end_t" in h5["trial"] and "end_reason" in h5["trial"]
+    if has_trial_end:
+        end_t_raw = parse_iso_list(h5["trial"]["end_t"][:])
+        end_reason = parse_iso_list(h5["trial"]["end_reason"][:])
+        end_t = to_seconds_from_t0(end_t_raw, datetime.fromisoformat(ts_raw[0])) if has_ts else None
+    else:
+        end_t = None
+        end_reason = None
+
+    has_motor_steps = "motor" in h5 and all(k in h5["motor"] for k in ["step_t", "step_dir", "step_pos"])
+    if has_motor_steps:
+        step_t_raw = parse_iso_list(h5["motor"]["step_t"][:])
+        step_dir = parse_iso_list(h5["motor"]["step_dir"][:])  # "F"/"B"
+        step_pos = np.array(h5["motor"]["step_pos"][:], dtype=int)
+        if has_ts:
+            step_t = to_seconds_from_t0(step_t_raw, datetime.fromisoformat(ts_raw[0]))
+        else:
+            # fallback: relative to first step timestamp
+            t0s = datetime.fromisoformat(step_t_raw[0])
+            step_t = to_seconds_from_t0(step_t_raw, t0s)
+    else:
+        step_t = None
+        step_dir = None
+        step_pos = None
+
+    has_motor_limits = "motor" in h5 and "limit_t" in h5["motor"] and "limit_symbol" in h5["motor"]
+    if has_motor_limits:
+        limit_t_raw = parse_iso_list(h5["motor"]["limit_t"][:])
+        limit_symbol = parse_iso_list(h5["motor"]["limit_symbol"][:])
+        if has_ts:
+            limit_t = to_seconds_from_t0(limit_t_raw, datetime.fromisoformat(ts_raw[0]))
+        else:
+            t0l = datetime.fromisoformat(limit_t_raw[0])
+            limit_t = to_seconds_from_t0(limit_t_raw, t0l)
+    else:
+        limit_t = None
+        limit_symbol = None
+
+    # Raw neural data (optional)
+    has_raw = "neural" in h5 and "raw_buffers" in h5["neural"] and "raw_timestamps" in h5["neural"]
+    if has_raw:
+        raw_data = np.array(h5["neural"]["raw_buffers"][:])
+        raw_t_raw = parse_iso_list(h5["neural"]["raw_timestamps"][:])
+
+    # TTL data (optional)
+    has_ttl = "ttl" in h5 and "data" in h5["ttl"] and "timestamps" in h5["ttl"]
+    if has_ttl:
+        ttl_data = np.array(h5["ttl"]["data"][:])
+        ttl_t_raw = parse_iso_list(h5["ttl"]["timestamps"][:])
+
+# Make colors after NUM_CHANNELS is known
+COL_FR = make_colors(NUM_CHANNELS, "tab10")
+COL_THR = make_colors(NUM_CHANNELS, "Set1")
+
+# ============================================================
+# --- FIGURE 1: FIRING RATES ---
+# ============================================================
+
+plt.figure(figsize=(15, 6))
+ax = plt.gca()
+shade_trial_states(ax, t, trial_state)
+
+for ch in range(NUM_CHANNELS):
+    hw = SELECTED_CHANNELS[ch] if ch < len(SELECTED_CHANNELS) else ch
+    ax.plot(t, ema_fr[:, ch], color=COL_FR[ch], lw=1.5, label=f"EMA FR CH{hw}")
+    ax.plot(t, thr_hi[:, ch], "--", color=COL_THR[ch], alpha=0.7)
+    ax.plot(t, thr_lo[:, ch], "--", color=COL_THR[ch], alpha=0.4)
+
+ax.set_title("EMA Firing Rates with Adaptive Thresholds")
+ax.set_xlabel("Time (s)" if has_ts else "Process call index")
+ax.set_ylabel("Firing rate (Hz)")
+ax.grid(True)
+ax.legend()
+plt.tight_layout()
+
+# ============================================================
+# --- FIGURE 2: DECISION TRACE ---
+# ============================================================
+
+plt.figure(figsize=(15, 4))
+ax = plt.gca()
+shade_trial_states(ax, t, trial_state)
+
+ax.scatter(t[decision > 0], np.ones(np.sum(decision > 0)),
+           color="green", marker="^", label="Forward")
+ax.scatter(t[decision < 0], -np.ones(np.sum(decision < 0)),
+           color="red", marker="v", label="Backward")
+ax.scatter(t[decision == 0], np.zeros(np.sum(decision == 0)),
+           color="black", s=15, label="Neutral")
+
+ax.set_yticks([-1, 0, 1])
+ax.set_yticklabels(["Backward", "Neutral", "Forward"])
+ax.set_title("BMI Decision Trace")
+ax.grid(True)
+ax.legend()
+plt.tight_layout()
+
+# ============================================================
+# --- FIGURE 3: MOTOR POSITION + TARGET ---
+# ============================================================
+
+plt.figure(figsize=(15, 5))
+ax = plt.gca()
+shade_trial_states(ax, t, trial_state)
+
+ax.plot(t, motor_pos, lw=2, color="black", label="Motor position (viz)")
+ax.plot(t, target_pos, "--", lw=1.5, color="steelblue", label="Target position")
+
+# Optional sampled position trace
+if motor_sampled is not None and len(motor_sampled) == len(t):
+    ax.plot(t, motor_sampled, lw=1.0, color="gray", alpha=0.6, label="Motor sampled_position")
+
+await_idx = np.where(awaiting_step)[0]
+if await_idx.size:
+    ax.scatter(t[await_idx], motor_pos[await_idx], s=10, color="orange", label="Awaiting step")
+
+# Mark accepted steps if available
+if step_t is not None and step_pos is not None and step_dir is not None:
+    fwd = np.array([d == "F" for d in step_dir], dtype=bool)
+    bwd = np.array([d == "B" for d in step_dir], dtype=bool)
+    ax.scatter(step_t[fwd], step_pos[fwd], marker="^", s=40, color="green", label="Accepted step F")
+    ax.scatter(step_t[bwd], step_pos[bwd], marker="v", s=40, color="red", label="Accepted step B")
+
+# Mark limits if available
+if limit_t is not None:
+    ymin, ymax = ax.get_ylim()
+    for lt, sym in zip(limit_t, limit_symbol):
+        ax.vlines(lt, ymin=ymin, ymax=ymax, alpha=0.2)
+    ax.set_ylim(ymin, ymax)
+
+# Mark trial ends if available
+if end_t is not None:
+    for et, r in zip(end_t, end_reason):
+        ax.axvline(et, ls="--" if r == "SUCCESS" else ":", lw=1.2, alpha=0.8)
+
+ax.axhline(0, color="gray", lw=1)
+ax.set_title("Motor Position and Target")
+ax.set_xlabel("Time (s)" if has_ts else "Process call index")
+ax.set_ylabel("Position (steps)")
+ax.grid(True)
+ax.legend()
+plt.tight_layout()
+
+# ============================================================
+# --- FIGURE 4: TRIAL LATCHES + CMD (if present) ---
+# ============================================================
+
+need_latch_fig = (reward_detected is not None) or (lick_detected is not None) or (reward_delivered is not None) or has_cmd
+if need_latch_fig:
+    plt.figure(figsize=(15, 4))
+    ax = plt.gca()
+    shade_trial_states(ax, t, trial_state)
+
+    if reward_detected is not None:
+        ax.plot(t, reward_detected, lw=1.2, label="reward_detected (0/1)")
+    if lick_detected is not None:
+        ax.plot(t, lick_detected, lw=1.2, label="lick_detected (0/1)")
+    if reward_delivered is not None:
+        ax.plot(t, reward_delivered, lw=1.2, label="reward_delivered (0/1)")
+
+    # cmd markers (encoded on y for readability)
+    if has_cmd and cmd is not None and len(cmd) == len(t):
+        y_map = {"F": 1.0, "B": 0.8, "-": 0.0, ".": 0.2, "<": 0.6, ">": 0.6, "X": 0.4}
+        y = np.array([y_map.get(c, 0.1) for c in cmd], dtype=float)
+        ax.scatter(t, y, s=10, label="cmd (encoded)")
+
+    ax.set_yticks([0, 1])
+    ax.set_ylim(-0.2, 1.2)
+    ax.set_title("Latches and Command Stream")
+    ax.set_xlabel("Time (s)" if has_ts else "Process call index")
+    ax.grid(True)
+    ax.legend()
+    plt.tight_layout()
+
+# ============================================================
+# --- FIGURE 5: RAW NEURAL DATA (optional) ---
+# ============================================================
+
+if has_raw:
+    # Time base: use timestamps if present, else relative to first raw buffer timestamp
+    t0_raw = datetime.fromisoformat(raw_t_raw[0])
+    raw_buf_t = np.array([(datetime.fromisoformat(x) - t0_raw).total_seconds() for x in raw_t_raw], dtype=float)
+
+    n_buf, n_samp, n_ch = raw_data.shape
+    dt = 1.0 / SAMPLE_RATE
+
+    raw_time = (raw_buf_t[:, None] + np.arange(n_samp, dtype=float)[None, :] * dt).ravel()
+    raw_flat = raw_data.reshape(-1, n_ch)
+
+    plt.figure(figsize=(16, 7))
+    ax = plt.gca()
+
+    offset = 0.0
+    spacing = np.nanstd(raw_flat) * 5.0 if np.nanstd(raw_flat) > 0 else 1.0
+
+    for ch in range(n_ch):
+        ax.plot(raw_time, raw_flat[:, ch] + offset, lw=0.4, label=f"Neural ch {ch}")
+        offset += spacing
+
+    ax.set_title("Raw Neural Data")
+    ax.set_xlabel("Time (s)")
+    ax.set_ylabel("Voltage (offset per channel)")
+    ax.grid(True)
+    ax.legend(ncol=2)
+    plt.tight_layout()
+
+# ============================================================
+# --- FIGURE 6: TTL (optional) ---
+# ============================================================
+
+if has_ttl:
+    t0_ttl = datetime.fromisoformat(ttl_t_raw[0])
+    ttl_buf_t = np.array([(datetime.fromisoformat(x) - t0_ttl).total_seconds() for x in ttl_t_raw], dtype=float)
+
+    dt = 1.0 / SAMPLE_RATE
+    ttl_time = (ttl_buf_t[:, None] + np.arange(ttl_data.shape[1], dtype=float)[None, :] * dt).ravel()
+    ttl_flat = ttl_data.reshape(-1)
+
+    plt.figure(figsize=(16, 3))
+    ax = plt.gca()
+
+    thr = float(meta.attrs.get("ttl_high_threshold", 0.5))
+    ax.plot(ttl_time, ttl_flat, color="black", lw=0.6)
+    ax.axhline(thr, color="red", ls="--", lw=1)
+
+    ttl_bin = (ttl_flat >= thr).astype(int)
+    rising = np.where(np.diff(ttl_bin) == 1)[0]
+    if rising.size:
+        ax.vlines(ttl_time[rising], ymin=np.min(ttl_flat), ymax=np.max(ttl_flat), color="red", alpha=0.25)
+
+    ax.set_ylim(np.min(ttl_flat) - 0.1, np.max(ttl_flat) + 0.1)
+    ax.set_title("TTL Signal")
+    ax.set_xlabel("Time (s)")
+    ax.set_ylabel("TTL level")
+    ax.grid(True)
+    plt.tight_layout()
+
+# ============================================================
+# --- ESC HANDLER ---
+# ============================================================
+
+def on_key(event):
+    if event.key == "escape":
+        plt.close("all")
+
+for fig in plt.get_fignums():
+    plt.figure(fig).canvas.mpl_connect("key_press_event", on_key)
+
+plt.show()
