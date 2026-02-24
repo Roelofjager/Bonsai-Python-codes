@@ -1,11 +1,5 @@
 # ============================================================
 # Rotary Encoder Trial Script (DISCRETE ENCODER + LOCK MODE)
-# Updated changes included:
-# 1) Fix STEP parsing (no int("F") errors)
-# 2) Log LIMIT events + clear awaiting_step on LIMIT
-# 3) Log per-tick cmd_sent and awaiting_step to HDF5 (debug group)
-# 4) Log trial end reasons (SUCCESS vs TIMEOUT) to HDF5
-# 5) "Nice printing" preserved (update_trial_logic returns cmd_sent)
 # ============================================================
 
 import time
@@ -30,19 +24,17 @@ FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 MAX_TRIAL_DURATION = 45.0
 HOLD_TIME_REQUIRED = 1.0
 REST_TIME = 10.0
-POSITION_TOLERANCE = 2
+POSITION_TOLERANCE = 0
 MAX_TRAVEL = 30
 MIN_STEP_INTERVAL_S = 0.02
 
-SAVE_NEURAL_DATA = True   # False = training mode, True = recording mode
+SAVE_NEURAL_DATA = False   # False = training mode, True = recording mode
 
 # =========================
 # SUCCESS / REWARD SETTINGS
 # =========================
 
-USE_POSITION_FOR_SUCCESS = True
-USE_REWARD_FOR_SUCCESS = False  # set True when TTL defines success
-EXPECT_REWARD = False           # set True when lick port is connected
+EXPECT_REWARD = True           # set True when lick port is connected
 
 # TTL / lick port parameters
 TTL_HIGH_THRESHOLD = 0.5   # digital high threshold
@@ -59,7 +51,14 @@ ENABLE_REWARD = True
 # "POSITION" -> reward allowed when position criterion met
 # "LICK"     -> reward allowed when lick detected
 # "BOTH"     -> reward allowed only when both are true
-REWARD_GATE_MODE = "POSITION"   # "LICK" or "BOTH"
+REWARD_GATE_MODE = "LICK"   # "LICK" or "BOTH" or "POSITION"
+
+# Success condition for ending the trial:
+# "POSITION" -> success when within POSITION_TOLERANCE (and held)
+# "LICK"     -> success when lick_detected goes True (TTL pulse)
+# "BOTH"     -> success when both are true (position may need hold)
+SUCCESS_MODE = "LICK"   # "POSITION" or "LICK" or "BOTH"
+
 
 # =========================
 # INTERNAL STATE
@@ -95,8 +94,8 @@ ttl_data_log = []
 ttl_time_log = []
 
 # Reward detection state (latched)
-reward_detected = False
-last_reward_time = None  # ISO timestamp string
+ttl_pulse_detected = False
+last_ttl_pulse_time = None  # ISO timestamp string
 
 # Reward delivery latch (one per trial)
 reward_delivered = False
@@ -104,6 +103,10 @@ reward_delivered = False
 # Lick detection latch (set by Bonsai; independent of TTL success flag)
 lick_detected = False
 last_lick_time = None
+
+# Per-trial lick edge memory to avoid repeats while TTL is high
+ttl_was_high = False   # tracks previous buffer's high state (coarse edge detect)
+
 
 trial_state = "REST"
 trial_counter = 0
@@ -245,16 +248,19 @@ def choose_random_start_target():
 
 def begin_positioning():
     global trial_state, start_target, trial_success, hold_start_time
-    global reward_detected, last_reward_time
+    global ttl_pulse_detected, last_ttl_pulse_time
     global reward_delivered, lick_detected, last_lick_time
+    global ttl_was_high
+
+    ttl_was_high = False  # reset TTL edge memory at trial start
 
     trial_state = "POSITIONING"
     trial_success = False
     hold_start_time = None
 
     # Reset TTL reward latch at start of each trial
-    reward_detected = False
-    last_reward_time = None
+    ttl_pulse_detected = False
+    last_ttl_pulse_time = None
 
     # Reset per-trial reward/lick latches
     reward_delivered = False
@@ -271,6 +277,12 @@ def begin_positioning():
 def begin_active_trial():
     global trial_state, trial_start_time, trial_success, hold_start_time
     global reward_delivered, lick_detected, last_lick_time
+    global ttl_was_high, ttl_pulse_detected, last_ttl_pulse_time
+
+    ttl_pulse_detected = False  # reset reward latch at ACTIVE entry (extra safety)
+    last_ttl_pulse_time = None
+
+    ttl_was_high = False  # reset TTL edge memory at ACTIVE entry
 
     trial_state = "ACTIVE"
     trial_start_time = time.perf_counter()
@@ -333,9 +345,11 @@ def step_one_toward_start_target():
 # =========================
 
 def update_trial_logic():
-    global trial_counter, trial_success, hold_start_time
-    global reward_detected
+    global trial_state, last_trial_end
+    global trial_counter, trial_success, hold_start_time, trial_start_time
+    global ttl_pulse_detected, last_ttl_pulse_time
     global reward_delivered, lick_detected
+    global ttl_was_high
 
     now = time.perf_counter()
     cmd_sent = "-"
@@ -355,18 +369,49 @@ def update_trial_logic():
 
     if trial_state == "ACTIVE":
         position_ok = abs(motor_pos - active_target) <= POSITION_TOLERANCE
+        lick_ok = lick_detected
 
-        success_now = True
-        if USE_POSITION_FOR_SUCCESS:
-            success_now &= position_ok
-        if USE_REWARD_FOR_SUCCESS:
-            success_now &= reward_detected
+        # --------------------------
+        # 1) Define success condition
+        # --------------------------
+        if SUCCESS_MODE == "POSITION":
+            success_now = position_ok
+            hold_required = True
+        elif SUCCESS_MODE == "LICK":
+            success_now = lick_ok
+            hold_required = False
+        elif SUCCESS_MODE == "BOTH":
+            success_now = (position_ok and lick_ok)
+            hold_required = True   # position component should be stable
+        else:
+            raise ValueError(f"Invalid SUCCESS_MODE: {SUCCESS_MODE}")
 
+        # --------------------------
+        # 2) Apply hold logic only when it makes sense
+        # --------------------------
         if success_now:
-            if not trial_success:
-                trial_success = True
-                hold_start_time = now
-            elif (now - hold_start_time) >= HOLD_TIME_REQUIRED:
+            if hold_required:
+                if not trial_success:
+                    trial_success = True
+                    hold_start_time = now
+                elif (now - hold_start_time) >= HOLD_TIME_REQUIRED:
+                    # Success confirmed after hold
+                    if (not reward_delivered) and reward_gate_is_open(position_ok):
+                        if deliver_reward():
+                            reward_delivered = True
+                            print("[REWARD] Delivered reward for successful trial")
+                        else:
+                            print("[REWARD] Failed to deliver reward (serial issue)")
+
+                    end_trial(True, f"SUCCESS_{SUCCESS_MODE}")
+
+                    # Consume per-trial latches
+                    ttl_pulse_detected = False
+                    lick_detected = False
+                    ttl_was_high = False
+                    return cmd_sent
+            else:
+                # LICK success: end immediately (hold doesn't make sense with buffer-level TTL)
                 if (not reward_delivered) and reward_gate_is_open(position_ok):
                     if deliver_reward():
                         reward_delivered = True
@@ -374,20 +419,26 @@ def update_trial_logic():
                     else:
                         print("[REWARD] Failed to deliver reward (serial issue)")
 
-                end_trial(True, "SUCCESS")
+                end_trial(True, f"SUCCESS_{SUCCESS_MODE}")
 
-                # Consume latches
-                reward_detected = False
+                ttl_pulse_detected = False
                 lick_detected = False
+                ttl_was_high = False
+                return cmd_sent
         else:
             trial_success = False
             hold_start_time = None
 
+        # --------------------------
+        # 3) Timeout
+        # --------------------------
         if (now - trial_start_time) >= MAX_TRIAL_DURATION:
             end_trial(False, "TIMEOUT")
-            reward_detected = False
+            ttl_pulse_detected = False
             lick_detected = False
             reward_delivered = False
+            ttl_was_high = False
+            last_ttl_pulse_time = None
 
     return cmd_sent
 
@@ -399,7 +450,7 @@ def print_status_line(cmd_sent="-"):
     tgt = start_target if trial_state == "POSITIONING" else active_target
     delta = int(tgt - motor_pos)
 
-    rew = int(reward_detected)
+    rew = int(ttl_pulse_detected)
     lick = int(lick_detected)
     deliv = int(reward_delivered)
 
@@ -492,8 +543,8 @@ def process_data(data=None):
             motor_pos,
             start_target,
             active_target,
-            int(reward_detected),
-            last_reward_time if last_reward_time is not None else "",
+            int(ttl_pulse_detected),
+            last_ttl_pulse_time if last_ttl_pulse_time is not None else "",
             int(lick_detected),
             last_lick_time if last_lick_time is not None else "",
             int(reward_delivered)
@@ -507,50 +558,59 @@ def process_data(data=None):
 # ========================
 
 def process_ttl(data):
-    """
-    Bonsai TTL Exec entry point.
-    Called independently of process_data().
-    Latches reward_detected until consumed by trial logic.
-    """
-    global reward_detected, last_reward_time
+    global ttl_pulse_detected, last_ttl_pulse_time
+    global lick_detected, last_lick_time
+    global ttl_was_high
+    global trial_state
 
     if not EXPECT_REWARD:
-        return
+        raise RuntimeError("Received TTL data but EXPECT_REWARD is False. Check settings.")
     if data is None:
-        return
+        return 0
 
     arr = np.asarray(data)
     if arr.ndim != 1:
-        return
+        raise ValueError(f"Expected 1D TTL data array, got shape {arr.shape}")
 
     ts = datetime.now().isoformat(timespec="milliseconds")
 
+    # Always log raw TTL buffers if enabled, regardless of trial state
     if SAVE_TTL_DATA:
         ttl_time_log.append(ts)
         ttl_data_log.append(arr.copy())
 
-    high = arr >= TTL_HIGH_THRESHOLD
-    if np.sum(high) >= TTL_DEBOUNCE_SAMPLES:
-        if not reward_detected:
-            print("[REWARD] Detected reward TTL signal")
-        reward_detected = True
-        last_reward_time = ts
+    # Consider this buffer "high" if enough samples are high
+    high_count = int(np.sum(arr >= TTL_HIGH_THRESHOLD))
+    buffer_is_high = (high_count >= TTL_DEBOUNCE_SAMPLES)
 
-def process_lick(data=None):
-    """
-    Bonsai hook for lick detection.
-    Call this when a lick is detected; latches lick_detected.
-    """
-    global lick_detected, last_lick_time
+    # Edge detect at buffer level: low -> high transition
+    new_pulse = (buffer_is_high and not ttl_was_high)
+    ttl_was_high = buffer_is_high
 
-    if data is None:
-        return
+    if not new_pulse:
+        return 0
 
+    # IMPORTANT: Only count licks during ACTIVE
+    if trial_state != "ACTIVE":
+        # We saw a TTL edge, but it happened outside ACTIVE.
+        # Ignore it for success/reward gating to prevent carry-over into the next trial.
+        return 0
+
+    # Treat TTL pulse as lick event (for this trial)
     if not lick_detected:
-        print("[LICK] Detected")
-
+        print("[LICK] Detected from TTL")
     lick_detected = True
-    last_lick_time = datetime.now().isoformat(timespec="milliseconds")
+    last_lick_time = ts
+
+    # If you still want ttl_pulse_detected for logging/success:
+    ttl_pulse_detected = True
+    last_ttl_pulse_time = ts
+
+    return 1
+
+
+
+
 
 # =========================
 # FINALIZE
@@ -574,8 +634,6 @@ def finalize():
         meta.attrs["script"] = "Discrete_Rotary_Encoder"
         meta.attrs["save_neural_data"] = SAVE_NEURAL_DATA
         meta.attrs["save_ttl_data"] = SAVE_TTL_DATA
-        meta.attrs["use_position_for_success"] = USE_POSITION_FOR_SUCCESS
-        meta.attrs["use_reward_for_success"] = USE_REWARD_FOR_SUCCESS
         meta.attrs["expect_reward"] = EXPECT_REWARD
         meta.attrs["ttl_high_threshold"] = TTL_HIGH_THRESHOLD
         meta.attrs["ttl_debounce_samples"] = TTL_DEBOUNCE_SAMPLES
@@ -614,8 +672,8 @@ def finalize():
             trial.create_dataset("pos", data=np.array(p))
             trial.create_dataset("start_target", data=np.array(st))
             trial.create_dataset("active_target", data=np.array(at))
-            trial.create_dataset("reward_detected", data=np.array(rew, dtype=int))
-            trial.create_dataset("reward_time", data=np.array(rwt, dtype=dt_str))
+            trial.create_dataset("ttl_pulse_detected", data=np.array(rew, dtype=int))
+            trial.create_dataset("ttl_pulse_time", data=np.array(rwt, dtype=dt_str))
             trial.create_dataset("lick_detected", data=np.array(lick, dtype=int))
             trial.create_dataset("lick_time", data=np.array(lwt, dtype=dt_str))
             trial.create_dataset("reward_delivered", data=np.array(deliv, dtype=int))
