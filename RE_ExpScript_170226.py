@@ -27,6 +27,7 @@ REST_TIME = 10.0
 POSITION_TOLERANCE = 0
 MAX_TRAVEL = 30
 MIN_STEP_INTERVAL_S = 0.02
+LICK_WINDOW_S = 2.0
 
 SAVE_NEURAL_DATA = False   # False = training mode, True = recording mode
 
@@ -59,6 +60,12 @@ REWARD_GATE_MODE = "LICK"   # "LICK" or "BOTH" or "POSITION"
 # "BOTH"     -> success when both are true (position may need hold)
 SUCCESS_MODE = "LICK"   # "POSITION" or "LICK" or "BOTH"
 
+# =========================
+# RUN GATE (Bonsai Start button)
+# =========================
+
+RUN_ENABLED = False          # trials run only when True
+start_pressed_time = None    # timestamp for logs / debugging
 
 # =========================
 # INTERNAL STATE
@@ -103,6 +110,7 @@ reward_delivered = False
 # Lick detection latch (set by Bonsai; independent of TTL success flag)
 lick_detected = False
 last_lick_time = None
+last_lick_time_s = None
 
 # Per-trial lick edge memory to avoid repeats while TTL is high
 ttl_was_high = False   # tracks previous buffer's high state (coarse edge detect)
@@ -114,6 +122,8 @@ trial_start_time = None
 hold_start_time = None
 last_trial_end = None
 trial_success = False
+
+last_mode_sent = None
 
 start_target = 0
 active_target = 0
@@ -136,30 +146,41 @@ def safe_write(payload: bytes) -> bool:
         return False
 
 def deliver_reward() -> bool:
-    """
-    Trigger solenoid reward. Arduino enforces fixed duration.
-    """
     if not ENABLE_REWARD:
         return False
-    return safe_write(b"W")
+    ts = datetime.now().isoformat(timespec="milliseconds")
+    ok = safe_write(b"W\n")
+    cmd_log.append((ts, "W" if ok else "W_FAIL"))
+    print("[PY] Sent reward W" if ok else "[PY] Reward send failed")
+    print((ts, "W" if ok else "W_FAIL"))
+    return ok
 
-def reward_gate_is_open(position_ok: bool) -> bool:
+def reward_gate_is_open(position_ok: bool, lick_ok: bool) -> bool:
     if REWARD_GATE_MODE == "POSITION":
         return position_ok
     if REWARD_GATE_MODE == "LICK":
-        return lick_detected
+        return lick_ok
     if REWARD_GATE_MODE == "BOTH":
-        return position_ok and lick_detected
+        return position_ok and lick_ok
     return False
 
+def set_mode_lock():
+    global last_mode_sent
+    if last_mode_sent != "LOCK":
+        safe_write(b"T\n")
+        last_mode_sent = "LOCK"
+
 def set_mode_encoder():
-    safe_write(b"R\n")
+    global last_mode_sent
+    if last_mode_sent != "ENC":
+        safe_write(b"R\n")
+        last_mode_sent = "ENC"
 
 def set_mode_bmi():
-    safe_write(b"N\n")
-
-def set_mode_lock():
-    safe_write(b"T\n")
+    global last_mode_sent
+    if last_mode_sent != "BMI":
+        safe_write(b"N\n")
+        last_mode_sent = "BMI"
 
 # =========================
 # SERIAL PARSER
@@ -233,6 +254,9 @@ def read_arduino_messages():
                 direction = +1 if symbol == "+" else -1
                 dir_switch_log.append((ts, direction))
                 print(f"[LIMIT] Hit travel limit ({symbol})")
+            
+            elif line.startswith("REWARD:") or line.startswith("REWARD_DONE") or line.startswith("REWARD_BLOCKED"):
+                print(f"[ARDUINO] {line}")
 
     except Exception:
         serial_alive = False
@@ -249,7 +273,7 @@ def choose_random_start_target():
 def begin_positioning():
     global trial_state, start_target, trial_success, hold_start_time
     global ttl_pulse_detected, last_ttl_pulse_time
-    global reward_delivered, lick_detected, last_lick_time
+    global reward_delivered, lick_detected, last_lick_time, last_lick_time_s
     global ttl_was_high
 
     ttl_was_high = False  # reset TTL edge memory at trial start
@@ -266,6 +290,7 @@ def begin_positioning():
     reward_delivered = False
     lick_detected = False
     last_lick_time = None
+    last_lick_time_s = None
 
     start_target = choose_random_start_target()
     set_mode_bmi()
@@ -276,7 +301,7 @@ def begin_positioning():
 
 def begin_active_trial():
     global trial_state, trial_start_time, trial_success, hold_start_time
-    global reward_delivered, lick_detected, last_lick_time
+    global reward_delivered, lick_detected, last_lick_time, last_lick_time_s
     global ttl_was_high, ttl_pulse_detected, last_ttl_pulse_time
 
     ttl_pulse_detected = False  # reset reward latch at ACTIVE entry (extra safety)
@@ -293,6 +318,7 @@ def begin_active_trial():
     reward_delivered = False
     lick_detected = False
     last_lick_time = None
+    last_lick_time_s = None
 
     set_mode_encoder()
     # safe_write(b"A")  # active enter beep (Arduino must support this)
@@ -348,7 +374,7 @@ def update_trial_logic():
     global trial_state, last_trial_end
     global trial_counter, trial_success, hold_start_time, trial_start_time
     global ttl_pulse_detected, last_ttl_pulse_time
-    global reward_delivered, lick_detected
+    global reward_delivered, lick_detected, last_lick_time, last_lick_time_s
     global ttl_was_high
 
     now = time.perf_counter()
@@ -369,7 +395,7 @@ def update_trial_logic():
 
     if trial_state == "ACTIVE":
         position_ok = abs(motor_pos - active_target) <= POSITION_TOLERANCE
-        lick_ok = lick_detected
+        lick_recent = (last_lick_time_s is not None) and ((now - last_lick_time_s) <= LICK_WINDOW_S)
 
         # --------------------------
         # 1) Define success condition
@@ -378,10 +404,10 @@ def update_trial_logic():
             success_now = position_ok
             hold_required = True
         elif SUCCESS_MODE == "LICK":
-            success_now = lick_ok
+            success_now = lick_recent
             hold_required = False
         elif SUCCESS_MODE == "BOTH":
-            success_now = (position_ok and lick_ok)
+            success_now = (position_ok and lick_recent)
             hold_required = True   # position component should be stable
         else:
             raise ValueError(f"Invalid SUCCESS_MODE: {SUCCESS_MODE}")
@@ -396,7 +422,7 @@ def update_trial_logic():
                     hold_start_time = now
                 elif (now - hold_start_time) >= HOLD_TIME_REQUIRED:
                     # Success confirmed after hold
-                    if (not reward_delivered) and reward_gate_is_open(position_ok):
+                    if (not reward_delivered) and reward_gate_is_open(position_ok, lick_recent):
                         if deliver_reward():
                             reward_delivered = True
                             print("[REWARD] Delivered reward for successful trial")
@@ -409,10 +435,11 @@ def update_trial_logic():
                     ttl_pulse_detected = False
                     lick_detected = False
                     ttl_was_high = False
+                    last_lick_time_s = None
                     return cmd_sent
             else:
                 # LICK success: end immediately (hold doesn't make sense with buffer-level TTL)
-                if (not reward_delivered) and reward_gate_is_open(position_ok):
+                if (not reward_delivered) and reward_gate_is_open(position_ok, lick_recent):
                     if deliver_reward():
                         reward_delivered = True
                         print("[REWARD] Delivered reward for successful trial")
@@ -424,6 +451,7 @@ def update_trial_logic():
                 ttl_pulse_detected = False
                 lick_detected = False
                 ttl_was_high = False
+                last_lick_time_s = None
                 return cmd_sent
         else:
             trial_success = False
@@ -439,6 +467,7 @@ def update_trial_logic():
             reward_delivered = False
             ttl_was_high = False
             last_ttl_pulse_time = None
+            last_lick_time_s = None
 
     return cmd_sent
 
@@ -472,9 +501,17 @@ def print_status_line(cmd_sent="-"):
 # =========================
 
 try:
-    arduino = serial.Serial(PORT, BAUD, timeout=0.1)
-    time.sleep(2)
+    arduino = serial.Serial(PORT, BAUD, timeout=0.2)
+    time.sleep(2.0)
+    arduino.reset_input_buffer()
     serial_alive = True
+
+    # Read any boot messages for 2 seconds
+    t0 = time.time()
+    while time.time() - t0 < 2.0:
+        if arduino.in_waiting:
+            print("[BOOT]", arduino.readline().decode(errors="ignore").strip())
+
     set_mode_lock()
     print("[SERIAL] Connected. Stage locked (REST).")
 except Exception as e:
@@ -504,12 +541,67 @@ else:
 print("[SERIAL] Using Rotary Encoder mode.")
 print("=" * 91 + "\n")
 
+# ============================================================
+# FUNCTION THAT STARTS THE PROCESSING
+# ============================================================
+
+def start_run(_=None):
+    """
+    Bonsai hook: call this once when user presses Start.
+    Enables the trial state machine and resets run-related state.
+    """
+    global RUN_ENABLED, start_pressed_time
+    global trial_state, trial_counter, trial_start_time, hold_start_time, last_trial_end, trial_success
+    global reward_detected, last_reward_time, reward_delivered
+    global lick_detected, last_lick_time
+    global awaiting_step, last_cmd_time
+    global header_printed
+
+    RUN_ENABLED = True
+    start_pressed_time = datetime.now().isoformat(timespec="milliseconds")
+
+    # --- Recommended: reset run state so Trial 1 starts clean ---
+    trial_state = "REST"
+    trial_counter = 0
+    trial_start_time = None
+    hold_start_time = None
+    last_trial_end = None
+    trial_success = False
+
+    # Reset latches
+    reward_detected = False
+    last_reward_time = None
+    reward_delivered = False
+    lick_detected = False
+    last_lick_time = None
+
+    # Command gating
+    awaiting_step = False
+    last_cmd_time = 0.0
+
+    # Force header reprint after start
+    header_printed = False
+
+    # Safety: lock stage at start
+    set_mode_lock()
+
+    print("\n[RUN] Start pressed. Run enabled. State reset. Beginning trials.\n")
+
+
 # =========================
 # MAIN PROCESS (Bonsai hook)
 # =========================
 
 def process_data(data=None):
     global header_printed
+    global RUN_ENABLED
+
+    read_arduino_messages()
+
+    if not RUN_ENABLED:
+        if not header_printed:
+            print("Waiting for Start... (press the Start button (S) in Bonsai to begin)")
+        return [0.0]
 
     # Log Bonsai neural data (RE mode: just save, never interpret)
     if SAVE_NEURAL_DATA and data is not None:
@@ -518,7 +610,7 @@ def process_data(data=None):
         bonsai_time_log.append(ts_b)
         bonsai_data_log.append(arr.copy())
 
-    read_arduino_messages()
+    
 
     if not header_printed:
         print("STATE       TRIAL | POS  | TGT  | D   | AWAIT | REW | LICK | DEL | CMD")
@@ -559,7 +651,7 @@ def process_data(data=None):
 
 def process_ttl(data):
     global ttl_pulse_detected, last_ttl_pulse_time
-    global lick_detected, last_lick_time
+    global lick_detected, last_lick_time, last_lick_time_s
     global ttl_was_high
     global trial_state
 
@@ -601,6 +693,7 @@ def process_ttl(data):
         print("[LICK] Detected from TTL")
     lick_detected = True
     last_lick_time = ts
+    last_lick_time_s = time.perf_counter()
 
     # If you still want ttl_pulse_detected for logging/success:
     ttl_pulse_detected = True
