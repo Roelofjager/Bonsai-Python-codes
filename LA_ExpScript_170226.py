@@ -791,7 +791,10 @@ def process_data(data=None):
     # ------------------------------------------------------------
     # Initialize visualization snapshot (one per call)
     # ------------------------------------------------------------
+    ts_viz = datetime.now().isoformat(timespec="milliseconds")
+
     viz_snapshot = {
+        "ts": ts_viz,  # NEW: per-call timestamp for viz axis
         "trial_state": trial_state,
         "trial_counter": trial_counter,
         "motor_pos": motor_pos,
@@ -802,7 +805,7 @@ def process_data(data=None):
         "decision": 0.0,
         "cmd": "-",
         "awaiting_step": awaiting_step,
-        "ttl_pulse_detected": ttl_pulse_detected,  # NEW: store this in viz
+        "ttl_pulse_detected": ttl_pulse_detected,
         "lick_detected": lick_detected,
         "last_lick_time": last_lick_time if last_lick_time is not None else "",
         "reward_delivered": reward_delivered,
@@ -1077,6 +1080,12 @@ def finalize():
             grp_trial.create_dataset("end_reason", data=np.array(r_e, dtype=dt))
 
         grp_viz = h5.create_group("viz")
+        # NEW: aligned timestamps for every viz snapshot
+        dt_viz = h5py.string_dtype(encoding="utf-8")
+        grp_viz.create_dataset(
+            "timestamps",
+            data=np.array([v["ts"] for v in viz_log], dtype=dt_viz)
+        )
         grp_viz.create_dataset("motor_pos", data=[v["motor_pos"] for v in viz_log])
         grp_viz.create_dataset("target_pos", data=[v["target_pos"] for v in viz_log])
         grp_viz.create_dataset("decision", data=[v["decision"] for v in viz_log])

@@ -87,8 +87,8 @@ with h5py.File(FILE_PATH, "r") as h5:
     has_cmd = "cmd" in viz
     cmd = parse_iso_list(viz["cmd"][:]) if has_cmd else None
 
-    has_rew = "reward_detected" in viz
-    reward_detected = np.array(viz["reward_detected"][:], dtype=int) if has_rew else None
+    has_rew = "ttl_pulse_detected" in viz
+    ttl_pulse_detected = np.array(viz["ttl_pulse_detected"][:], dtype=int) if has_rew else None
 
     has_lick = "lick_detected" in viz
     lick_detected = np.array(viz["lick_detected"][:], dtype=int) if has_lick else None
@@ -103,13 +103,16 @@ with h5py.File(FILE_PATH, "r") as h5:
     NUM_CHANNELS = ema_fr.shape[1]
     SELECTED_CHANNELS = list(meta.attrs.get("selected_channels", list(range(NUM_CHANNELS))))
 
-    # Time axis (NEW: use real timestamps instead of index if available)
-    has_ts = "timestamps" in h5
-    if has_ts:
-        ts_raw = parse_iso_list(h5["timestamps"][:])
-        t0 = datetime.fromisoformat(ts_raw[0])
-        t = to_seconds_from_t0(ts_raw, t0)
+    # Time axis (aligned to viz snapshots)
+    has_viz_ts = "timestamps" in viz
+
+    if has_viz_ts:
+        viz_ts_raw = parse_iso_list(viz["timestamps"][:])
+        t0 = datetime.fromisoformat(viz_ts_raw[0])
+        t = to_seconds_from_t0(viz_ts_raw, t0)
     else:
+        # fallback (should rarely happen)
+        t0 = None
         t = np.arange(len(trial_state), dtype=float)
 
     # Optional: motor sampled position (from motor group)
@@ -121,7 +124,11 @@ with h5py.File(FILE_PATH, "r") as h5:
     if has_trial_end:
         end_t_raw = parse_iso_list(h5["trial"]["end_t"][:])
         end_reason = parse_iso_list(h5["trial"]["end_reason"][:])
-        end_t = to_seconds_from_t0(end_t_raw, datetime.fromisoformat(ts_raw[0])) if has_ts else None
+        if t0 is not None:
+            end_t = to_seconds_from_t0(end_t_raw, t0)
+        else:
+            end_t = None
+            end_reason = None
     else:
         end_t = None
         end_reason = None
@@ -131,10 +138,10 @@ with h5py.File(FILE_PATH, "r") as h5:
         step_t_raw = parse_iso_list(h5["motor"]["step_t"][:])
         step_dir = parse_iso_list(h5["motor"]["step_dir"][:])  # "F"/"B"
         step_pos = np.array(h5["motor"]["step_pos"][:], dtype=int)
-        if has_ts:
-            step_t = to_seconds_from_t0(step_t_raw, datetime.fromisoformat(ts_raw[0]))
+
+        if t0 is not None:
+            step_t = to_seconds_from_t0(step_t_raw, t0)
         else:
-            # fallback: relative to first step timestamp
             t0s = datetime.fromisoformat(step_t_raw[0])
             step_t = to_seconds_from_t0(step_t_raw, t0s)
     else:
@@ -146,14 +153,16 @@ with h5py.File(FILE_PATH, "r") as h5:
     if has_motor_limits:
         limit_t_raw = parse_iso_list(h5["motor"]["limit_t"][:])
         limit_symbol = parse_iso_list(h5["motor"]["limit_symbol"][:])
-        if has_ts:
-            limit_t = to_seconds_from_t0(limit_t_raw, datetime.fromisoformat(ts_raw[0]))
+
+        if t0 is not None:
+            limit_t = to_seconds_from_t0(limit_t_raw, t0)
         else:
             t0l = datetime.fromisoformat(limit_t_raw[0])
             limit_t = to_seconds_from_t0(limit_t_raw, t0l)
     else:
         limit_t = None
         limit_symbol = None
+
 
     # Raw neural data (optional)
     has_raw = "neural" in h5 and "raw_buffers" in h5["neural"] and "raw_timestamps" in h5["neural"]
@@ -186,7 +195,7 @@ for ch in range(NUM_CHANNELS):
     ax.plot(t, thr_lo[:, ch], "--", color=COL_THR[ch], alpha=0.4)
 
 ax.set_title("EMA Firing Rates with Adaptive Thresholds")
-ax.set_xlabel("Time (s)" if has_ts else "Process call index")
+ax.set_xlabel("Time (s)" if t0 is not None else "Process call index")
 ax.set_ylabel("Firing rate (Hz)")
 ax.grid(True)
 ax.legend()
@@ -250,11 +259,13 @@ if limit_t is not None:
 # Mark trial ends if available
 if end_t is not None:
     for et, r in zip(end_t, end_reason):
-        ax.axvline(et, ls="--" if r == "SUCCESS" else ":", lw=1.2, alpha=0.8)
+        is_success = str(r).startswith("SUCCESS")
+        ax.axvline(et, ls="--" if is_success else ":", lw=1.2, alpha=0.8)
+
 
 ax.axhline(0, color="gray", lw=1)
 ax.set_title("Motor Position and Target")
-ax.set_xlabel("Time (s)" if has_ts else "Process call index")
+ax.set_xlabel("Time (s)" if t0 is not None else "Process call index")
 ax.set_ylabel("Position (steps)")
 ax.grid(True)
 ax.legend()
@@ -264,14 +275,14 @@ plt.tight_layout()
 # --- FIGURE 4: TRIAL LATCHES + CMD (if present) ---
 # ============================================================
 
-need_latch_fig = (reward_detected is not None) or (lick_detected is not None) or (reward_delivered is not None) or has_cmd
+need_latch_fig = (ttl_pulse_detected is not None) or (lick_detected is not None) or (reward_delivered is not None) or has_cmd
 if need_latch_fig:
     plt.figure(figsize=(15, 4))
     ax = plt.gca()
     shade_trial_states(ax, t, trial_state)
 
-    if reward_detected is not None:
-        ax.plot(t, reward_detected, lw=1.2, label="reward_detected (0/1)")
+    if ttl_pulse_detected is not None:
+        ax.plot(t, ttl_pulse_detected, lw=1.2, label="ttl_pulse_detected (0/1)")
     if lick_detected is not None:
         ax.plot(t, lick_detected, lw=1.2, label="lick_detected (0/1)")
     if reward_delivered is not None:
@@ -286,7 +297,7 @@ if need_latch_fig:
     ax.set_yticks([0, 1])
     ax.set_ylim(-0.2, 1.2)
     ax.set_title("Latches and Command Stream")
-    ax.set_xlabel("Time (s)" if has_ts else "Process call index")
+    ax.set_xlabel("Time (s)" if t0 is not None else "Process call index")
     ax.grid(True)
     ax.legend()
     plt.tight_layout()

@@ -552,8 +552,8 @@ def start_run(_=None):
     """
     global RUN_ENABLED, start_pressed_time
     global trial_state, trial_counter, trial_start_time, hold_start_time, last_trial_end, trial_success
-    global reward_detected, last_reward_time, reward_delivered
-    global lick_detected, last_lick_time
+    global ttl_pulse_detected, last_ttl_pulse_time, reward_delivered
+    global lick_detected, last_lick_time, last_lick_time_s
     global awaiting_step, last_cmd_time
     global header_printed
 
@@ -569,11 +569,12 @@ def start_run(_=None):
     trial_success = False
 
     # Reset latches
-    reward_detected = False
-    last_reward_time = None
+    ttl_pulse_detected = False
+    last_ttl_pulse_time = None
     reward_delivered = False
     lick_detected = False
     last_lick_time = None
+    last_lick_time_s = None
 
     # Command gating
     awaiting_step = False

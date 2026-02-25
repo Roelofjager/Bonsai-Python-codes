@@ -109,7 +109,7 @@ with h5py.File(FILE_PATH, "r") as h5:
             return np.array(trial[name], dtype=int)
         return np.full(len(trial_t_raw), default, dtype=int)
 
-    trial_reward_detected = _get_int_trial("reward_detected", 0)
+    trial_reward_detected = _get_int_trial("ttl_pulse_detected", 0)
     trial_lick_detected = _get_int_trial("lick_detected", 0)
     trial_reward_delivered = _get_int_trial("reward_delivered", 0)
 
@@ -236,15 +236,15 @@ def shade_trials(ax, t, states):
 def mark_trial_ends(ax):
     if len(end_t) == 0:
         return
-    for t, r in zip(end_t, end_reason):
-        if r == "SUCCESS":
-            ax.axvline(t, ls="--", lw=1.2, alpha=0.8)
-            ax.text(t, 0.98, "SUCCESS", transform=ax.get_xaxis_transform(),
-                    rotation=90, va="top", ha="right", fontsize=8)
-        else:
-            ax.axvline(t, ls=":", lw=1.2, alpha=0.8)
-            ax.text(t, 0.98, r, transform=ax.get_xaxis_transform(),
-                    rotation=90, va="top", ha="right", fontsize=8)
+    for tt, r in zip(end_t, end_reason):
+        is_success = r.startswith("SUCCESS")
+        ax.axvline(tt, ls="--" if is_success else ":", lw=1.2, alpha=0.8)
+        ax.text(
+            tt, 0.98, r,
+            transform=ax.get_xaxis_transform(),
+            rotation=90, va="top", ha="right", fontsize=8
+        )
+
 
 def mark_limits(ax):
     if len(limit_t) == 0:
@@ -323,7 +323,7 @@ ax = plt.gca()
 
 shade_trials(ax, trial_t, trial_state)
 
-ax.plot(trial_t, trial_reward_detected, lw=1.2, label="reward_detected")
+ax.plot(trial_t, trial_reward_detected, lw=1.2, label="ttl_pulse_detected")
 ax.plot(trial_t, trial_lick_detected, lw=1.2, label="lick_detected")
 ax.plot(trial_t, trial_reward_delivered, lw=1.2, label="reward_delivered")
 
@@ -357,7 +357,7 @@ if has_debug_cmd or has_debug_await:
     if has_debug_cmd and len(cmd_t) == len(cmd_sent):
         # Map command categories to y positions for readability
         # F/B are steps, "-" idle, "." pacing, "<" ">" limit, "X" serial fail
-        y_map = {"F": 1.0, "B": 0.8, "-": 0.0, ".": 0.2, "<": 0.6, ">": 0.6, "X": 0.4}
+        y_map = {"F": 1.0, "B": 0.8, "-": 0.0, ".": 0.2, "<": 0.6, ">": 0.6, "X": 0.4, "W": 0.95, "W_FAIL": 0.35}
         y = np.array([y_map.get(c, 0.1) for c in cmd_sent], dtype=float)
         ax.scatter(cmd_t, y, s=10, label="cmd_sent (encoded)")
 
