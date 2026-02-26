@@ -61,7 +61,7 @@ SIMULATE_NEURAL_DATA = True   # True = fake firing rates, False = Bonsai buffers
 # --- TTL / REWARD SETTINGS ---
 # ============================================================
 
-EXPECT_TTL = False              # True if TTL stream is connected
+EXPECT_TTL = True              # True if TTL stream is connected
 TTL_HIGH_THRESHOLD = 0.5
 TTL_DEBOUNCE_SAMPLES = 3
 SAVE_TTL_DATA = True
@@ -80,15 +80,20 @@ start_pressed_time = None
 DRY_RUN = True
 if DRY_RUN:
     SIMULATE_NEURAL_DATA = True
-    EXPECT_TTL = False
+    EXPECT_TTL = True  
+
+# =============================================================
+# --- DEFERRED LATCH RESET ---
+# ============================================================
+DEFER_LATCH_RESET = False
 
 # =========================
 # SUCCESS / REWARD SETTINGS (RE-style unified logic)
 # =========================
 ENABLE_REWARD = True
 
-SUCCESS_MODE = "POSITION"   # "POSITION" or "LICK" or "BOTH"
-REWARD_GATE_MODE = "POSITION"   # "POSITION" or "LICK" or "BOTH"
+SUCCESS_MODE = "LICK"   # "POSITION" or "LICK" or "BOTH"
+REWARD_GATE_MODE = "LICK"   # "POSITION" or "LICK" or "BOTH"
 
 LICK_WINDOW_S = 2.0
 
@@ -441,6 +446,7 @@ def begin_positioning():
     global trial_state, ttl_pulse_detected, last_ttl_pulse_time
     global reward_delivered, lick_detected, last_lick_time
     global ttl_was_high, last_lick_time_s
+    global trial_counter, target_pos
 
     trial_state = "POSITIONING"
 
@@ -456,8 +462,9 @@ def begin_positioning():
     ttl_was_high = False
     last_lick_time_s = None
 
-    print("=== NEW TRIAL ===")
     choose_random_target()
+    print(f"\n=== NEW TRIAL #{trial_counter} ===")
+    print(f"Target position: {target_pos}")
 
 def begin_active_trial():
     global trial_state, trial_start_time, trial_success, hold_start_time
@@ -502,6 +509,7 @@ def update_trial_logic():
     global trial_start_time
     global reward_delivered, lick_detected
     global ttl_was_high, last_lick_time_s
+    global DEFER_LATCH_RESET
 
     now = time.perf_counter()
 
@@ -552,10 +560,11 @@ def update_trial_logic():
 
                     end_trial(True, f"SUCCESS_{SUCCESS_MODE}")
 
-                    ttl_pulse_detected = False
-                    lick_detected = False
-                    ttl_was_high = False
-                    last_lick_time_s = None
+                    # ttl_pulse_detected = False
+                    # lick_detected = False
+                    # ttl_was_high = False
+                    # last_lick_time_s = None
+                    DEFER_LATCH_RESET = True
                     return
             else:
                 if (not reward_delivered) and reward_gate_is_open(position_ok, lick_recent):
@@ -564,10 +573,11 @@ def update_trial_logic():
 
                 end_trial(True, f"SUCCESS_{SUCCESS_MODE}")
 
-                ttl_pulse_detected = False
-                lick_detected = False
-                ttl_was_high = False
-                last_lick_time_s = None
+                # ttl_pulse_detected = False
+                # lick_detected = False
+                # ttl_was_high = False
+                # last_lick_time_s = None
+                DEFER_LATCH_RESET = True
                 return
         else:
             trial_success = False
@@ -762,6 +772,8 @@ def process_data(data=None):
     global header_printed
     global trial_state, trial_counter, awaiting_step
     global RUN_ENABLED
+    global ttl_was_high, DEFER_LATCH_RESET
+    global ttl_pulse_detected, last_ttl_pulse_time, lick_detected, last_lick_time, reward_delivered
 
     # ------------------------------------------------------------
     # Always read Arduino first
@@ -770,8 +782,12 @@ def process_data(data=None):
 
     if not RUN_ENABLED:
         if not header_printed:
-            print("Waiting for Start... (press Start button (S) in Bonsai)")
+            print("\n" + "=" * 91)
+            print("Waiting for Start... (press the Start button (S) in Bonsai to begin)")
             print("Warning: only press S after the ScanConnectedAmplifiers calibration message coming from the acquisition board in this terminal.")
+            print("This will take around 50 seconds. If the message doesn't appear, restarting Bonsai until it works is the most straightforward approach.")
+            print("=" * 91 + "\n")
+            
             header_printed = True
         return [0.0]
 
@@ -1015,6 +1031,15 @@ def process_data(data=None):
     })
 
     viz_log.append(viz_snapshot)
+
+    if DEFER_LATCH_RESET:
+        # Reset latches after logging to ensure the state is captured in the viz
+        ttl_pulse_detected = False
+        lick_detected = False
+        ttl_was_high = False
+        reward_delivered = False
+        DEFER_LATCH_RESET = False
+    
     return [float(np.mean(ema_fr))]
 
 # ============================================================

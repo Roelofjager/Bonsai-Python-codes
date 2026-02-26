@@ -67,6 +67,11 @@ SUCCESS_MODE = "LICK"   # "POSITION" or "LICK" or "BOTH"
 RUN_ENABLED = False          # trials run only when True
 start_pressed_time = None    # timestamp for logs / debugging
 
+
+# Deferred latch reset so SUCCESS ticks get logged correctly
+DEFER_LATCH_RESET = False
+
+
 # =========================
 # INTERNAL STATE
 # =========================
@@ -376,6 +381,7 @@ def update_trial_logic():
     global ttl_pulse_detected, last_ttl_pulse_time
     global reward_delivered, lick_detected, last_lick_time, last_lick_time_s
     global ttl_was_high
+    global DEFER_LATCH_RESET
 
     now = time.perf_counter()
     cmd_sent = "-"
@@ -432,10 +438,11 @@ def update_trial_logic():
                     end_trial(True, f"SUCCESS_{SUCCESS_MODE}")
 
                     # Consume per-trial latches
-                    ttl_pulse_detected = False
-                    lick_detected = False
-                    ttl_was_high = False
-                    last_lick_time_s = None
+                    # ttl_pulse_detected = False
+                    # lick_detected = False
+                    # ttl_was_high = False
+                    # last_lick_time_s = None
+                    DEFER_LATCH_RESET = True
                     return cmd_sent
             else:
                 # LICK success: end immediately (hold doesn't make sense with buffer-level TTL)
@@ -448,10 +455,11 @@ def update_trial_logic():
 
                 end_trial(True, f"SUCCESS_{SUCCESS_MODE}")
 
-                ttl_pulse_detected = False
-                lick_detected = False
-                ttl_was_high = False
-                last_lick_time_s = None
+                # ttl_pulse_detected = False
+                # lick_detected = False
+                # ttl_was_high = False
+                # last_lick_time_s = None
+                DEFER_LATCH_RESET = True
                 return cmd_sent
         else:
             trial_success = False
@@ -596,13 +604,19 @@ def start_run(_=None):
 def process_data(data=None):
     global header_printed
     global RUN_ENABLED
+    global DEFER_LATCH_RESET
+    global ttl_pulse_detected, last_ttl_pulse_time, lick_detected, last_lick_time, last_lick_time_s, ttl_was_high
 
     read_arduino_messages()
 
     if not RUN_ENABLED:
         if not header_printed:
+            print("\n" + "=" * 91)
             print("Waiting for Start... (press the Start button (S) in Bonsai to begin)")
             print("Warning: only press S after the ScanConnectedAmplifiers calibration message coming from the acquisition board in this terminal.")
+            print("This will take around 50 seconds. If the message doesn't appear, restarting Bonsai until it works is the most straightforward approach.")
+            print("=" * 91 + "\n")
+            
             header_printed = True
         return [0.0]
 
@@ -645,6 +659,14 @@ def process_data(data=None):
             int(reward_delivered)
         )
     )
+
+    if DEFER_LATCH_RESET:
+        ttl_pulse_detected = False
+        lick_detected = False
+        ttl_was_high = False
+        last_lick_time_s = None
+        DEFER_LATCH_RESET = False
+        
 
     return [0.0]
 
