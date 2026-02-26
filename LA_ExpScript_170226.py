@@ -770,7 +770,8 @@ def process_data(data=None):
 
     if not RUN_ENABLED:
         if not header_printed:
-            print("Waiting for Start... (press Start button in Bonsai)")
+            print("Waiting for Start... (press Start button (S) in Bonsai)")
+            print("Warning: only press S after the ScanConnectedAmplifiers calibration message coming from the acquisition board in this terminal.")
             header_printed = True
         return [0.0]
 
