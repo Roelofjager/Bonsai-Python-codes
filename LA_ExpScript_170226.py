@@ -786,6 +786,7 @@ def process_data(data=None):
             print("Waiting for Start... (press the Start button (S) in Bonsai to begin)")
             print("Warning: only press S after the ScanConnectedAmplifiers calibration message coming from the acquisition board in this terminal.")
             print("This will take around 50 seconds. If the message doesn't appear, restarting Bonsai until it works is the most straightforward approach.")
+            print("When ending the simulation, it is necessary to press the 'End' button in Bonsai to trigger the finalize() function and save the data collected so far. If you just stop the script without pressing 'End', the data will be lost.")
             print("=" * 91 + "\n")
             
             header_printed = True
