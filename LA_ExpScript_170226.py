@@ -498,7 +498,7 @@ def end_trial(success: bool, reason: str):
     trial_end_log.append((ts, trial_counter, reason))
 
     trial_state = "REST"
-    trial_success = False
+    trial_success = success
     last_trial_end = time.perf_counter()
     safe_write(b"a")
 
