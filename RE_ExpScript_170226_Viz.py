@@ -17,7 +17,7 @@ from datetime import datetime
 # USER SETTINGS
 # ============================================================
 
-BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
+BASE_PATH = r"\\freenasc\WhiskerStore\Users\Roelof\Tests December 8\Results"
 RECORDING_SPEC = "ROTARY_ENCODER_TRIALS"
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 FILE_PATH = f"{BASE_PATH}\\{FILE_NAME}"
@@ -232,6 +232,18 @@ def shade_trials(ax, t, states):
         color=STATE_COLORS.get(states[-1], "white"),
         alpha=0.35, zorder=0
     )
+
+def add_trial_end_markers(ax, end_t, end_reason):
+    """
+    Draw vertical lines at trial ends.
+    SUCCESS* gets dashed line, TIMEOUT gets dotted line.
+    """
+    if end_t is None or end_reason is None:
+        return
+    for et, r in zip(end_t, end_reason):
+        is_success = str(r).startswith("SUCCESS")
+        ax.axvline(et, ls="--" if is_success else ":", lw=1.2, alpha=0.8)
+
 
 def mark_trial_ends(ax):
     if len(end_t) == 0:

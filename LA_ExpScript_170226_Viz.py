@@ -8,7 +8,7 @@ from datetime import datetime
 # --- USER SETTINGS ---
 # ============================================================
 
-BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
+BASE_PATH = r"\\freenasc\WhiskerStore\Users\Roelof\Tests December 8\Results"
 RECORDING_SPEC = "TESTMODE"
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 FILE_PATH = f"{BASE_PATH}\\{FILE_NAME}"
@@ -44,23 +44,91 @@ def parse_iso_list(raw_list):
 def to_seconds_from_t0(ts_raw, t0):
     return np.array([(datetime.fromisoformat(t) - t0).total_seconds() for t in ts_raw], dtype=float)
 
-def shade_trial_states(ax, t, states):
+def shade_trial_states(ax, t, states, band_frac=0.06, offset_frac=0.02):
+    """
+    Draw a thin colored band ("rug") slightly above the bottom of the plot
+    and annotate the state name inside each segment.
+
+    band_frac   = height of the rug as fraction of y-range
+    offset_frac = vertical offset from bottom as fraction of y-range
+    """
     if len(t) == 0 or len(states) == 0:
         return
+
+    ymin, ymax = ax.get_ylim()
+    yr = ymax - ymin
+
+    band_h = band_frac * yr
+    band_y0 = ymin + offset_frac * yr
+    band_y1 = band_y0 + band_h
+
     start = 0
     for i in range(1, len(states)):
         if states[i] != states[i - 1]:
+
+            state_name = states[start]
+            color = STATE_COLORS.get(state_name, "white")
+
+            # Draw band segment
             ax.axvspan(
                 t[start], t[i],
-                color=STATE_COLORS.get(states[i - 1], "white"),
-                alpha=0.3
+                ymin=(band_y0 - ymin) / yr,
+                ymax=(band_y1 - ymin) / yr,
+                color=color,
+                alpha=0.9
             )
+
+            # Add centered label
+            mid_t = 0.5 * (t[start] + t[i])
+            ax.text(
+                mid_t,
+                band_y0 + 0.5 * band_h,
+                state_name,
+                ha="center",
+                va="center",
+                fontsize=8,
+                color="black",
+                alpha=0.9
+            )
+
             start = i
+
+    # Final segment
+    state_name = states[start]
+    color = STATE_COLORS.get(state_name, "white")
+
     ax.axvspan(
         t[start], t[-1],
-        color=STATE_COLORS.get(states[-1], "white"),
-        alpha=0.3
+        ymin=(band_y0 - ymin) / yr,
+        ymax=(band_y1 - ymin) / yr,
+        color=color,
+        alpha=0.9
     )
+
+    mid_t = 0.5 * (t[start] + t[-1])
+    ax.text(
+        mid_t,
+        band_y0 + 0.5 * band_h,
+        state_name,
+        ha="center",
+        va="center",
+        fontsize=8,
+        color="black",
+        alpha=0.9
+    )
+
+
+def add_trial_end_markers(ax, end_t, end_reason):
+    """
+    Draw vertical lines at trial ends.
+    SUCCESS* gets dashed line, TIMEOUT gets dotted line.
+    """
+    if end_t is None or end_reason is None:
+        return
+    for et, r in zip(end_t, end_reason):
+        is_success = str(r).startswith("SUCCESS")
+        ax.axvline(et, ls="--" if is_success else ":", lw=1.2, alpha=0.8)
+
 
 # ============================================================
 # --- LOAD DATA ---
@@ -133,6 +201,7 @@ with h5py.File(FILE_PATH, "r") as h5:
         end_t = None
         end_reason = None
 
+
     has_motor_steps = "motor" in h5 and all(k in h5["motor"] for k in ["step_t", "step_dir", "step_pos"])
     if has_motor_steps:
         step_t_raw = parse_iso_list(h5["motor"]["step_t"][:])
@@ -190,15 +259,16 @@ shade_trial_states(ax, t, trial_state)
 
 for ch in range(NUM_CHANNELS):
     hw = SELECTED_CHANNELS[ch] if ch < len(SELECTED_CHANNELS) else ch
-    ax.plot(t, ema_fr[:, ch], color=COL_FR[ch], lw=1.5, label=f"EMA FR CH{hw}")
-    ax.plot(t, thr_hi[:, ch], "--", color=COL_THR[ch], alpha=0.7)
-    ax.plot(t, thr_lo[:, ch], "--", color=COL_THR[ch], alpha=0.4)
+    ax.plot(t[5:], ema_fr[:, ch][5:], color=COL_FR[ch], lw=1.5, label=f"EMA FR CH{hw}")
+    ax.plot(t[30:], thr_hi[:, ch][30:], "--", color=COL_THR[ch], alpha=0.7, label=f"Thr Hi CH{hw}")
+    ax.plot(t[30:], thr_lo[:, ch][30:], "--", color=COL_THR[ch], alpha=0.4, label=f"Thr Lo CH{hw}")
 
 ax.set_title("EMA Firing Rates with Adaptive Thresholds")
 ax.set_xlabel("Time (s)" if t0 is not None else "Process call index")
 ax.set_ylabel("Firing rate (Hz)")
 ax.grid(True)
 ax.legend()
+add_trial_end_markers(ax, end_t, end_reason)
 plt.tight_layout()
 
 # ============================================================
@@ -272,7 +342,7 @@ ax.legend()
 plt.tight_layout()
 
 # ============================================================
-# --- FIGURE 4: TRIAL LATCHES + CMD (if present) ---
+# --- FIGURE 4: TRIAL LATCHES + CMD (clean lanes)
 # ============================================================
 
 need_latch_fig = (ttl_pulse_detected is not None) or (lick_detected is not None) or (reward_delivered is not None) or has_cmd
@@ -281,26 +351,52 @@ if need_latch_fig:
     ax = plt.gca()
     shade_trial_states(ax, t, trial_state)
 
+    # Lane configuration
+    lanes = []
     if ttl_pulse_detected is not None:
-        ax.plot(t, ttl_pulse_detected, lw=1.2, label="ttl_pulse_detected (0/1)")
+        lanes.append(("ttl_pulse_detected", ttl_pulse_detected))
     if lick_detected is not None:
-        ax.plot(t, lick_detected, lw=1.2, label="lick_detected (0/1)")
+        lanes.append(("lick_detected", lick_detected))
     if reward_delivered is not None:
-        ax.plot(t, reward_delivered, lw=1.2, label="reward_delivered (0/1)")
+        lanes.append(("reward_delivered", reward_delivered))
 
-    # cmd markers (encoded on y for readability)
+    lane_height = 1.0
+    lane_gap = 0.6
+
+    # Plot each latch in its own lane using step()
+    y_ticks = []
+    y_ticklabels = []
+    for i, (name, sig) in enumerate(lanes):
+        base = i * (lane_height + lane_gap)
+        y = base + (sig.astype(float) * lane_height)
+        ax.step(t, y, where="post", lw=1.6, label=name)
+
+        y_ticks.append(base + lane_height * 0.5)
+        y_ticklabels.append(name)
+
+    # Optional cmd lane: small scatter near bottom (below lane 0)
     if has_cmd and cmd is not None and len(cmd) == len(t):
-        y_map = {"F": 1.0, "B": 0.8, "-": 0.0, ".": 0.2, "<": 0.6, ">": 0.6, "X": 0.4}
-        y = np.array([y_map.get(c, 0.1) for c in cmd], dtype=float)
-        ax.scatter(t, y, s=10, label="cmd (encoded)")
+        cmd_base = -0.9
+        # Encode cmd to small vertical offsets so different tokens are visible
+        y_map = {"F": 0.6, "B": 0.4, "-": 0.0, ".": 0.1, "X": 0.2, "<": 0.3, ">": 0.3}
+        y_cmd = np.array([cmd_base + y_map.get(c, 0.05) for c in cmd], dtype=float)
+        ax.scatter(t, y_cmd, s=10, label="cmd (encoded)")
 
-    ax.set_yticks([0, 1])
-    ax.set_ylim(-0.2, 1.2)
-    ax.set_title("Latches and Command Stream")
+        # Add a tick label for cmd
+        y_ticks.insert(0, cmd_base + 0.3)
+        y_ticklabels.insert(0, "cmd")
+
+    # Trial end markers on this plot too
+    add_trial_end_markers(ax, end_t, end_reason)
+
+    ax.set_yticks(y_ticks)
+    ax.set_yticklabels(y_ticklabels)
+    ax.set_title("Latches and Command Stream (lanes)")
     ax.set_xlabel("Time (s)" if t0 is not None else "Process call index")
     ax.grid(True)
-    ax.legend()
+    ax.legend(loc="upper right")
     plt.tight_layout()
+
 
 # ============================================================
 # --- FIGURE 5: RAW NEURAL DATA (optional) ---
