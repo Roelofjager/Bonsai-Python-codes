@@ -17,8 +17,8 @@ from datetime import datetime
 # USER SETTINGS
 # ============================================================
 
-BASE_PATH = r"\\freenasc\WhiskerStore\Users\Roelof\Tests December 8\Results"
-RECORDING_SPEC = "ROTARY_ENCODER_TRIALS"
+BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
+RECORDING_SPEC = "ROTARY_ENCODER_TRIALS_0704_FemaleMouse_TEST"  # used in file name; update for each new recording
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 FILE_PATH = f"{BASE_PATH}\\{FILE_NAME}"
 

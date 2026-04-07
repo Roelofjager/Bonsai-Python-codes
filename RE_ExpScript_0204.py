@@ -19,14 +19,14 @@ PORT = "COM3"
 BAUD = 115200
 
 BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
-RECORDING_SPEC = "ROTARY_ENCODER_TRIALS"
+RECORDING_SPEC = "ROTARY_ENCODER_TRIALS_0704_FemaleMouse_TEST"  # used in file name; update for each new recording
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 
 MAX_TRIAL_DURATION = 45.0
-HOLD_TIME_REQUIRED = 1.0
-REST_TIME = 10.0
+HOLD_TIME_REQUIRED = 0
+REST_TIME = 3.0
 POSITION_TOLERANCE = 0
-MAX_TRAVEL = 30
+MAX_TRAVEL = 10
 MIN_STEP_INTERVAL_S = 0.02
 LICK_WINDOW_S = 2.0
 
@@ -48,18 +48,19 @@ SAVE_TTL_DATA = True       # save raw TTL buffers
 # =========================
 
 ENABLE_REWARD = True
+REWARD_FROM_ARDUINO = True  # sanity check: if True, we expect TTL pulses and will attempt rewards
 
 # Reward gate condition during ACTIVE:
 # "POSITION" -> reward allowed when position criterion met
 # "LICK"     -> reward allowed when lick detected
 # "BOTH"     -> reward allowed only when both are true
-REWARD_GATE_MODE = "LICK"   # "LICK" or "BOTH" or "POSITION"
+REWARD_GATE_MODE = "POSITION"   # "LICK" or "BOTH" or "POSITION"
 
 # Success condition for ending the trial:
 # "POSITION" -> success when within POSITION_TOLERANCE (and held)
 # "LICK"     -> success when lick_detected goes True (TTL pulse)
 # "BOTH"     -> success when both are true (position may need hold)
-SUCCESS_MODE = "LICK"   # "POSITION" or "LICK" or "BOTH"
+SUCCESS_MODE = "POSITION"   # "POSITION" or "LICK" or "BOTH"
 
 # =========================
 # RUN GATE (Bonsai Start button)
@@ -159,7 +160,7 @@ def deliver_reward() -> bool:
     if not ENABLE_REWARD:
         return False
     ts = datetime.now().isoformat(timespec="milliseconds")
-    ok = safe_write(b"W\n")
+    ok = safe_write(b"W\n") if REWARD_FROM_ARDUINO == False else True
     cmd_log.append((ts, "W" if ok else "W_FAIL"))
     print("[PY] Sent reward W" if ok else "[PY] Reward send failed")
     print((ts, "W" if ok else "W_FAIL"))
