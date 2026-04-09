@@ -19,7 +19,7 @@ PORT = "COM3"
 BAUD = 115200
 
 BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
-RECORDING_SPEC = "ROTARY_ENCODER_TRIALS_0704_FemaleMouse_TEST"  # used in file name; update for each new recording
+RECORDING_SPEC = "260408_RE_N2"  # used in file name; update for each new recording
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 
 MAX_TRIAL_DURATION = 45.0
@@ -86,6 +86,7 @@ last_motor_pos = None
 awaiting_step = False
 awaiting_goto = False
 goto_target = None
+commanded_target = None   # target accepted by Arduino, but not yet confirmed by POS:
 last_cmd_time = 0.0
 
 # Logs
@@ -194,7 +195,7 @@ def set_mode_bmi():
         last_mode_sent = "BMI"
 
 def go_to_position(target: int) -> bool:
-    global awaiting_goto, goto_target
+    global awaiting_goto, goto_target, commanded_target
 
     cmd = f"G{int(target)}\n".encode()
     ok = safe_write(cmd)
@@ -205,6 +206,7 @@ def go_to_position(target: int) -> bool:
     if ok:
         awaiting_goto = True
         goto_target = int(target)
+        commanded_target = int(target)
         print(f"[PY] Sent goto G{target}")
     else:
         print(f"[PY] Failed to send goto G{target}")
@@ -215,7 +217,8 @@ def go_to_position(target: int) -> bool:
 # =========================
 
 def read_arduino_messages():
-    global motor_pos, last_motor_pos, awaiting_step, serial_alive, awaiting_goto, goto_target
+    global motor_pos, last_motor_pos, awaiting_step, serial_alive
+    global awaiting_goto, goto_target, commanded_target
 
     if not serial_alive or arduino is None:
         return
@@ -234,8 +237,14 @@ def read_arduino_messages():
                     motor_pos = int(line.split(":", 1)[1])
                 except Exception:
                     continue
+
                 position_log.append((ts, motor_pos))
+
+                # Arrival at a confirmed position
                 awaiting_step = False
+
+                if commanded_target is not None and motor_pos == commanded_target:
+                    commanded_target = None
 
                 if awaiting_goto and goto_target is not None and motor_pos == goto_target:
                     reached = goto_target
@@ -244,17 +253,16 @@ def read_arduino_messages():
                     print(f"[PY] Reached goto target {reached}")
 
             elif line.startswith("STEP:"):
-                # Example: "STEP:F POS:12 SRC:BMI"
+                # Example: "STEP:1 POS:3 SRC:ENC"
+                # This means the move was accepted and is heading to POS:3
                 parts = line.split()
 
-                # parts[0] is "STEP:F" or "STEP:B"
-                direction_token = parts[0].split(":", 1)[1].strip()  # e.g. "F", "B", "1", "-1"
+                direction_token = parts[0].split(":", 1)[1].strip()
                 if direction_token in ("F", "1", "+1"):
                     direction = +1
                 elif direction_token in ("B", "-1"):
                     direction = -1
                 else:
-                    # fallback: try int, otherwise treat unknown as 0
                     try:
                         direction = +1 if int(direction_token) > 0 else -1
                     except Exception:
@@ -272,26 +280,29 @@ def read_arduino_messages():
                     elif p.startswith("SRC:"):
                         src = p.split(":", 1)[1]
 
+                # IMPORTANT:
+                # do NOT set motor_pos here anymore
+                # this is only the intended destination
                 if pos_val is not None:
-                    motor_pos = pos_val
-                    position_log.append((ts, motor_pos))
-
+                    commanded_target = pos_val
+                
+                awaiting_step = True
                 step_log.append((ts, direction, pos_val, src))
-                awaiting_step = False
 
             elif line.startswith("LIMIT:"):
                 symbol = line.split(":", 1)[1]
-                awaiting_step = False  # IMPORTANT: command rejected, unblock
+                awaiting_step = False
+                commanded_target = None
 
                 limit_log.append((ts, symbol))
 
                 direction = +1 if symbol == "+" else -1
                 dir_switch_log.append((ts, direction))
                 print(f"[LIMIT] Hit travel limit ({symbol})")
-            
+
             elif line.startswith("REWARD:") or line.startswith("REWARD_DONE") or line.startswith("REWARD_BLOCKED"):
                 print(f"[ARDUINO] {line}")
-            
+
             elif line.startswith("MOVE_TO:"):
                 # Example: MOVE_TO:-5 SRC:SERIAL_GOTO
                 parts = line.split()
@@ -299,15 +310,25 @@ def read_arduino_messages():
                 try:
                     target = int(pos_token)
                     goto_target = target
+                    commanded_target = target
                     awaiting_goto = True
+                    awaiting_step = True
                 except Exception:
                     target = None
                     goto_target = None
-            
+                    awaiting_step = False
+
             elif line.startswith("MOVE_DONE"):
+                # Move has finished physically.
+                # Usually POS: should already have arrived or will arrive in the same serial burst.
+                awaiting_step = False
+
                 if awaiting_goto and goto_target is not None and motor_pos == goto_target:
                     awaiting_goto = False
                     goto_target = None
+
+                if commanded_target is not None and motor_pos == commanded_target:
+                    commanded_target = None
 
     except Exception:
         serial_alive = False
@@ -326,7 +347,7 @@ def begin_positioning():
     global ttl_pulse_detected, last_ttl_pulse_time
     global reward_delivered, lick_detected, last_lick_time, last_lick_time_s
     global ttl_was_high
-    global awaiting_goto, goto_target
+    global awaiting_goto, goto_target, commanded_target
     
     ttl_was_high = False  # reset TTL edge memory at trial start
 
@@ -347,6 +368,7 @@ def begin_positioning():
     # Initialize goto state for positioning
     awaiting_goto = False
     goto_target = None
+    commanded_target = None
 
     start_target = choose_random_start_target()
     set_mode_lock()
@@ -359,7 +381,7 @@ def begin_active_trial():
     global trial_state, trial_start_time, trial_success, hold_start_time
     global reward_delivered, lick_detected, last_lick_time, last_lick_time_s
     global ttl_was_high, ttl_pulse_detected, last_ttl_pulse_time
-    global awaiting_goto, goto_target
+    global awaiting_goto, goto_target, commanded_target
 
     ttl_pulse_detected = False  # reset reward latch at ACTIVE entry (extra safety)
     last_ttl_pulse_time = None
@@ -380,6 +402,7 @@ def begin_active_trial():
     # Reset goto state at ACTIVE entry (extra safety)
     awaiting_goto = False
     goto_target = None
+    commanded_target = None
 
     set_mode_encoder()
     # safe_write(b"A")  # active enter beep (Arduino must support this)
@@ -404,9 +427,9 @@ def end_trial(success: bool, reason: str):
     print(f"[TRIAL {trial_counter}] {'SUCCESS' if success else 'FAILURE'} ({reason})")
 
 def start_positioning_move():
-    global awaiting_goto, goto_target
+    global awaiting_goto, goto_target, commanded_target
 
-    if motor_pos == start_target:
+    if motor_pos == start_target and not awaiting_goto:
         return "="
 
     if awaiting_goto:
@@ -426,7 +449,7 @@ def update_trial_logic():
     global reward_delivered, lick_detected, last_lick_time, last_lick_time_s
     global ttl_was_high
     global DEFER_LATCH_RESET
-    global awaiting_goto, goto_target
+    global awaiting_goto, goto_target, commanded_target
 
     now = time.perf_counter()
     cmd_sent = "-"
@@ -523,6 +546,7 @@ def update_trial_logic():
             last_lick_time_s = None
             awaiting_goto = False
             goto_target = None
+            commanded_target = None
 
     return cmd_sent
 
@@ -538,12 +562,15 @@ def print_status_line(cmd_sent="-"):
     lick = int(lick_detected)
     deliv = int(reward_delivered)
 
+    cmd_tgt = "-" if commanded_target is None else str(commanded_target)
+
     print(
         f"[{trial_state:<10}] "
         f"TRIAL={trial_counter:3d} | "
         f"POS={motor_pos:4d} | "
         f"TGT={tgt:4d} | "
         f"D={delta:+3d} | "
+        f"CMD_TGT={cmd_tgt:>3} | "
         f"AWAIT={int(awaiting_step)} | "
         f"GOTO={int(awaiting_goto)} | "
         f"REW={rew} | "
@@ -612,7 +639,7 @@ def start_run(_=None):
     global lick_detected, last_lick_time, last_lick_time_s
     global awaiting_step, last_cmd_time
     global header_printed
-    global awaiting_goto, goto_target
+    global awaiting_goto, goto_target, commanded_target
 
     RUN_ENABLED = True
     start_pressed_time = datetime.now().isoformat(timespec="milliseconds")
@@ -638,6 +665,7 @@ def start_run(_=None):
     last_cmd_time = 0.0
     awaiting_goto = False
     goto_target = None
+    commanded_target = None
 
     # Force header reprint after start
     header_printed = False
@@ -682,7 +710,7 @@ def process_data(data=None):
     
 
     if not header_printed:
-        print("STATE       TRIAL | POS  | TGT  | D   | AWAIT | GOTO | REW | LICK | DEL | CMD")
+        print("STATE       TRIAL | POS  | TGT  | D   | CMD_TGT | AWAIT | GOTO | REW | LICK | DEL | CMD")
         print("-----------------------------------------------------------------------")
         header_printed = True
 
