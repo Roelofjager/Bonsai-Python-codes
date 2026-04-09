@@ -162,6 +162,7 @@ awaiting_step = False
 awaiting_goto = False
 goto_target = None
 last_cmd_time = 0.0
+commanded_target = None    # target accepted by Arduino, but not yet confirmed by POS:
 
 # Print header control
 header_printed = False
@@ -279,7 +280,7 @@ def reward_gate_is_open(position_ok: bool, lick_ok: bool) -> bool:
     return False
 
 def go_to_position(target: int) -> bool:
-    global awaiting_goto, goto_target
+    global awaiting_goto, goto_target, commanded_target
 
     cmd = f"G{int(target)}\n".encode()
     ok = safe_write(cmd)
@@ -287,6 +288,7 @@ def go_to_position(target: int) -> bool:
     if ok:
         awaiting_goto = True
         goto_target = int(target)
+        commanded_target = int(target)
         print(f"[PY] Sent goto G{target}")
     else:
         print(f"[PY] Failed to send goto G{target}")
@@ -294,7 +296,9 @@ def go_to_position(target: int) -> bool:
     return ok
 
 def read_arduino_messages():
-    global motor_pos, last_motor_pos, awaiting_step, serial_alive, awaiting_goto, goto_target
+    global motor_pos, last_motor_pos, awaiting_step, serial_alive
+    global awaiting_goto, goto_target, commanded_target
+
     if not serial_alive or arduino is None:
         return
 
@@ -305,9 +309,10 @@ def read_arduino_messages():
 
             if line.startswith("STEP:"):
                 # Example: "STEP:F POS:12 SRC:BMI"
+                # This means the move was accepted and is heading toward POS:12
                 parts = line.split()
 
-                direction_token = parts[0].split(":", 1)[1]  # "F" or "B"
+                direction_token = parts[0].split(":", 1)[1]
                 pos_val = None
                 src = None
 
@@ -320,15 +325,21 @@ def read_arduino_messages():
                     elif p.startswith("SRC:"):
                         src = p.split(":", 1)[1]
 
+                # IMPORTANT:
+                # do NOT set motor_pos here anymore
+                # STEP only reports the intended destination
                 if pos_val is not None:
-                    last_motor_pos = motor_pos
-                    motor_pos = pos_val
+                    commanded_target = pos_val
 
-                # Log accepted step event (NEW)
-                motor_step_event_log.append((ts, direction_token, motor_pos, src if src is not None else ""))
+                awaiting_step = True
 
-                # A STEP line means the command was accepted, so we are no longer "awaiting"
-                awaiting_step = False
+                # Log accepted step event
+                motor_step_event_log.append((
+                    ts,
+                    direction_token,
+                    pos_val if pos_val is not None else motor_pos,
+                    src if src is not None else ""
+                ))
                 continue
 
             if line.startswith("POS:"):
@@ -336,11 +347,16 @@ def read_arduino_messages():
                     pos_val = int(line.split(":", 1)[1])
                 except Exception:
                     continue
+
                 last_motor_pos = motor_pos
                 motor_pos = pos_val
-                if last_motor_pos is None or motor_pos != last_motor_pos:
-                    awaiting_step = False
-                
+
+                # POS is the confirmed arrived position
+                awaiting_step = False
+
+                if commanded_target is not None and motor_pos == commanded_target:
+                    commanded_target = None
+
                 if awaiting_goto and goto_target is not None and motor_pos == goto_target:
                     reached = goto_target
                     awaiting_goto = False
@@ -349,27 +365,35 @@ def read_arduino_messages():
                 continue
 
             if line.startswith("LIMIT:"):
-                # Move command was rejected by Arduino (no motion will happen),
-                # so unblock the stepping logic and log the event (NEW).
                 symbol = line.split(":", 1)[1]
                 awaiting_step = False
+                commanded_target = None
                 motor_limit_event_log.append((ts, symbol))
                 continue
-            
+
             if line.startswith("MOVE_TO:"):
                 parts = line.split()
                 pos_token = parts[0].split(":", 1)[1]
                 try:
                     goto_target = int(pos_token)
+                    commanded_target = goto_target
                     awaiting_goto = True
+                    awaiting_step = True
                 except Exception:
                     goto_target = None
+                    commanded_target = None
+                    awaiting_step = False
                 continue
 
             if line.startswith("MOVE_DONE"):
+                awaiting_step = False
+
                 if awaiting_goto and goto_target is not None and motor_pos == goto_target:
                     awaiting_goto = False
                     goto_target = None
+
+                if commanded_target is not None and motor_pos == commanded_target:
+                    commanded_target = None
                 continue
 
     except Exception:
@@ -484,7 +508,7 @@ def begin_positioning():
     global reward_delivered, lick_detected, last_lick_time
     global ttl_was_high, last_lick_time_s
     global trial_counter, target_pos
-    global awaiting_goto, goto_target
+    global awaiting_goto, goto_target, commanded_target
     global awaiting_step, last_cmd_time
 
     trial_state = "POSITIONING"
@@ -506,6 +530,7 @@ def begin_positioning():
     goto_target = None
     awaiting_step = False
     last_cmd_time = 0.0
+    commanded_target = None
 
     choose_random_target()
     print(f"\n=== NEW TRIAL #{trial_counter} ===")
@@ -516,7 +541,7 @@ def begin_active_trial():
     global ttl_pulse_detected, last_ttl_pulse_time
     global reward_delivered, lick_detected, last_lick_time
     global ttl_was_high, last_lick_time_s
-    global awaiting_goto, goto_target
+    global awaiting_goto, goto_target, commanded_target
     global awaiting_step, last_cmd_time
 
     safe_write(b"R\n" if USE_ENCODER_MODE else b"N\n")
@@ -542,6 +567,7 @@ def begin_active_trial():
     goto_target = None
     awaiting_step = False
     last_cmd_time = 0.0
+    commanded_target = None
 
 def end_trial(success: bool, reason: str):
     """
@@ -564,7 +590,7 @@ def update_trial_logic():
     global reward_delivered, lick_detected
     global ttl_was_high, last_lick_time_s
     global DEFER_LATCH_RESET
-    global awaiting_goto, goto_target
+    global awaiting_goto, goto_target, commanded_target
 
     now = time.perf_counter()
 
@@ -648,6 +674,8 @@ def update_trial_logic():
             last_lick_time_s = None
             awaiting_goto = False
             goto_target = None
+            commanded_target = None
+
 
 
 def print_status(
@@ -754,7 +782,7 @@ def start_run(_=None):
     global ema_fr, thr_hi, thr_lo, _running_std
     global ttl_was_high, last_lick_time_s, last_ttl_pulse_time
     global awaiting_step, last_cmd_time 
-    global awaiting_goto, goto_target
+    global awaiting_goto, goto_target, commanded_target
 
     RUN_ENABLED = True
     start_pressed_time = datetime.now().isoformat(timespec="milliseconds")
@@ -771,6 +799,7 @@ def start_run(_=None):
     goto_target = None
     awaiting_step = False
     last_cmd_time = 0.0
+    commanded_target = None
 
     # Reset neural state
     ema_fr[:] = 0
