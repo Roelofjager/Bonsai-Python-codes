@@ -514,6 +514,18 @@ def save_text_summary(path, meta, high_summary, trial_level):
                         f.write(f"  Successful trials: {int(succ.sum())}\n")
                         f.write(f"  Success rate: {succ.mean():.3f}\n")
 
+                    dist_col = None
+                    if "start_distance_to_zero_active" in subdf.columns:
+                        dist_col = "start_distance_to_zero_active"
+                    elif "start_target" in subdf.columns:
+                        dist_col = "start_target"
+
+                    if n_trials > 0 and dist_col is not None:
+                        valid = pd.to_numeric(subdf[dist_col], errors="coerce").abs().dropna()
+                        if len(valid):
+                            f.write(f"  Average start distance to target at ACTIVE onset: {valid.mean():.3f}\n")
+                            f.write(f"  Median start distance to target at ACTIVE onset: {valid.median():.3f}\n")
+
                     if n_trials > 0 and "fraction_toward_zero_active" in subdf.columns:
                         valid = pd.to_numeric(subdf["fraction_toward_zero_active"], errors="coerce").dropna()
                         if len(valid):
@@ -666,6 +678,92 @@ def plot_lick_and_reward_by_trial(trial_level, outdir):
     plt.savefig(os.path.join(outdir, "lick_reward_by_trial.png"), dpi=150)
     plt.close()
 
+def summarize_start_distance_by_side(trial_level):
+    if trial_level.empty or "start_target" not in trial_level.columns:
+        return {}
+
+    df = trial_level.copy()
+    df["start_target"] = pd.to_numeric(df["start_target"], errors="coerce")
+
+    # Prefer ACTIVE-based start distance if available
+    if "start_distance_to_zero_active" in df.columns:
+        dist_col = "start_distance_to_zero_active"
+    else:
+        dist_col = "start_target"
+
+    df[dist_col] = pd.to_numeric(df[dist_col], errors="coerce").abs()
+
+    pos = df[df["start_target"] > 0].copy()
+    neg = df[df["start_target"] < 0].copy()
+
+    summary = {}
+
+    if len(pos):
+        vals = pos[dist_col].dropna()
+        if len(vals):
+            summary["positive_side_mean_start_distance"] = float(vals.mean())
+            summary["positive_side_median_start_distance"] = float(vals.median())
+
+    if len(neg):
+        vals = neg[dist_col].dropna()
+        if len(vals):
+            summary["negative_side_mean_start_distance"] = float(vals.mean())
+            summary["negative_side_median_start_distance"] = float(vals.median())
+
+    return summary
+
+
+def plot_directional_accuracy_by_trial(trial_level, outdir):
+    needed = {"trial", "fraction_toward_zero_active"}
+    if trial_level.empty or not needed.issubset(trial_level.columns):
+        return
+
+    df = trial_level.copy()
+    df["trial"] = pd.to_numeric(df["trial"], errors="coerce")
+    df["fraction_toward_zero_active"] = pd.to_numeric(
+        df["fraction_toward_zero_active"], errors="coerce"
+    )
+    df = df.dropna(subset=["trial", "fraction_toward_zero_active"]).sort_values("trial")
+
+    if len(df) == 0:
+        return
+
+    plt.figure(figsize=(10, 4))
+    plt.plot(df["trial"], df["fraction_toward_zero_active"], marker="o", linestyle="-")
+    plt.axhline(0.5, linestyle="--")
+    plt.xlabel("Trial number")
+    plt.ylabel("Directional accuracy")
+    plt.title("Directional accuracy during ACTIVE by trial")
+    plt.tight_layout()
+    plt.savefig(os.path.join(outdir, "directional_accuracy_by_trial.png"), dpi=150)
+    plt.close()
+
+
+def plot_net_progress_by_trial(trial_level, outdir):
+    needed = {"trial", "net_progress_to_zero_active"}
+    if trial_level.empty or not needed.issubset(trial_level.columns):
+        return
+
+    df = trial_level.copy()
+    df["trial"] = pd.to_numeric(df["trial"], errors="coerce")
+    df["net_progress_to_zero_active"] = pd.to_numeric(
+        df["net_progress_to_zero_active"], errors="coerce"
+    )
+    df = df.dropna(subset=["trial", "net_progress_to_zero_active"]).sort_values("trial")
+
+    if len(df) == 0:
+        return
+
+    plt.figure(figsize=(10, 4))
+    plt.plot(df["trial"], df["net_progress_to_zero_active"], marker="o", linestyle="-")
+    plt.axhline(0.0, linestyle="--")
+    plt.xlabel("Trial number")
+    plt.ylabel("Net progress toward target")
+    plt.title("Net progress during ACTIVE by trial")
+    plt.tight_layout()
+    plt.savefig(os.path.join(outdir, "net_progress_by_trial.png"), dpi=150)
+    plt.close()
+
 
 def main(h5_path):
     base = os.path.splitext(os.path.basename(h5_path))[0]
@@ -683,6 +781,7 @@ def main(h5_path):
     high_summary = summarize_trials(trial_df, trial_end_df, trial_level)
     high_summary.update(summarize_by_start_side(trial_level))
     high_summary.update(summarize_early_late_by_side(trial_level))
+    high_summary.update(summarize_start_distance_by_side(trial_level))
 
     if not trial_df.empty:
         trial_df.to_csv(os.path.join(outdir, "trial_rows.csv"), index=False)
@@ -700,6 +799,8 @@ def main(h5_path):
     plot_motor_trace(data["motor"], outdir)
     plot_start_target_distribution(trial_level, outdir)
     plot_lick_and_reward_by_trial(trial_level, outdir)
+    plot_directional_accuracy_by_trial(trial_level, outdir)
+    plot_net_progress_by_trial(trial_level, outdir)
 
     print(f"Analysis saved to: {outdir}")
     print("Files created:")
@@ -708,7 +809,7 @@ def main(h5_path):
 
 
 if __name__ == "__main__":
-    DEFAULT_H5 = r"\\freenasc\WhiskerStore\Users\Roelof\Tests December 8\Results\recording_data_260408_RE_N1.h5"
+    DEFAULT_H5 = r"\\freenasc\WhiskerStore\Users\Roelof\Tests December 8\Results\recording_data_260410_RE_N1.h5"
 
     if len(sys.argv) >= 2:
         h5_path = sys.argv[1]

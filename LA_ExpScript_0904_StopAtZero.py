@@ -91,6 +91,7 @@ DEFER_LATCH_RESET = False
 # SUCCESS / REWARD SETTINGS (RE-style unified logic)
 # =========================
 ENABLE_REWARD = True
+REWARD_FROM_ARDUINO = True   # If True, Arduino handles rewards based on its own logic. If False, Python will trigger rewards based on SUCCESS_MODE and REWARD_GATE_MODE.
 
 SUCCESS_MODE = "LICK"   # "POSITION" or "LICK" or "BOTH"
 REWARD_GATE_MODE = "LICK"   # "POSITION" or "LICK" or "BOTH"
@@ -263,7 +264,7 @@ def deliver_reward() -> bool:
         return False
 
     ts = datetime.now().isoformat(timespec="milliseconds")
-    ok = safe_write(b"W\n")
+    ok = safe_write(b"W\n") if REWARD_FROM_ARDUINO == False else True
 
     print("[PY] Sent reward W" if ok else "[PY] Reward send failed")
     print((ts, "W" if ok else "W_FAIL"))
@@ -1180,6 +1181,12 @@ def finalize():
             "SIMULATED_FR" if SIMULATE_NEURAL_DATA else "LIVE_NEURAL_BUFFERS"
         )
         meta.attrs["enable_reward"] = ENABLE_REWARD
+        meta.attrs["reward_gate_mode"] = REWARD_GATE_MODE
+        meta.attrs["position_tolerance"] = POSITION_TOLERANCE
+        meta.attrs["hold_time_required"] = HOLD_TIME_REQUIRED
+        meta.attrs["max_trial_duration"] = MAX_TRIAL_DURATION
+        meta.attrs["rest_time"] = REST_TIME
+        meta.attrs["reward_from_arduino"] = REWARD_FROM_ARDUINO 
         meta.attrs["success_mode"] = SUCCESS_MODE
         meta.attrs["raw_neural_saved"] = not SIMULATE_NEURAL_DATA
         meta.attrs["expect_ttl"] = EXPECT_TTL
