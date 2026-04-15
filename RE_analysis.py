@@ -764,6 +764,145 @@ def plot_net_progress_by_trial(trial_level, outdir):
     plt.savefig(os.path.join(outdir, "net_progress_by_trial.png"), dpi=150)
     plt.close()
 
+def build_position_summary_table(trial_level):
+    if trial_level.empty or "start_target" not in trial_level.columns:
+        return pd.DataFrame()
+
+    df = trial_level.copy()
+    df["start_target"] = pd.to_numeric(df["start_target"], errors="coerce")
+    df = df.dropna(subset=["start_target"]).copy()
+    df["start_target"] = df["start_target"].astype(int)
+
+    if "success" in df.columns:
+        df["success"] = df["success"].fillna(False).astype(bool)
+
+    numeric_cols = [
+        "duration_s_log",
+        "active_duration_s_log",
+        "fraction_toward_zero_active",
+        "net_progress_to_zero_active",
+        "path_efficiency_active",
+        "steps_total_active",
+        "steps_toward_zero_active",
+        "steps_away_from_zero_active",
+        "start_distance_to_zero_active",
+        "end_distance_to_zero_active",
+    ]
+    for col in numeric_cols:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+
+    rows = []
+
+    for pos in sorted(df["start_target"].unique()):
+        sub = df[df["start_target"] == pos].copy()
+        succ = sub[sub["success"] == True].copy() if "success" in sub.columns else pd.DataFrame()
+
+        row = {
+            "start_position": pos,
+            "absolute_start_position": abs(pos),
+            "n_trials": len(sub),
+            "n_successful_trials": int(sub["success"].sum()) if "success" in sub.columns else np.nan,
+            "success_rate": float(sub["success"].mean()) if "success" in sub.columns else np.nan,
+            "n_failed_trials": int((~sub["success"]).sum()) if "success" in sub.columns else np.nan,
+            "timeout_rate": float((~sub["success"]).mean()) if "success" in sub.columns else np.nan,
+        }
+
+        # All trials
+        if "duration_s_log" in sub.columns:
+            row["mean_total_trial_duration_s"] = sub["duration_s_log"].mean()
+            row["median_total_trial_duration_s"] = sub["duration_s_log"].median()
+
+        if "active_duration_s_log" in sub.columns:
+            row["mean_active_duration_s"] = sub["active_duration_s_log"].mean()
+            row["median_active_duration_s"] = sub["active_duration_s_log"].median()
+
+        if "fraction_toward_zero_active" in sub.columns:
+            row["mean_directional_accuracy_active"] = sub["fraction_toward_zero_active"].mean()
+
+        if "net_progress_to_zero_active" in sub.columns:
+            row["mean_net_progress_active"] = sub["net_progress_to_zero_active"].mean()
+
+        if "path_efficiency_active" in sub.columns:
+            row["mean_path_efficiency_active"] = sub["path_efficiency_active"].mean()
+
+        if "steps_total_active" in sub.columns:
+            row["mean_steps_total_active"] = sub["steps_total_active"].mean()
+
+        if "steps_toward_zero_active" in sub.columns:
+            row["mean_steps_toward_zero_active"] = sub["steps_toward_zero_active"].mean()
+
+        if "steps_away_from_zero_active" in sub.columns:
+            row["mean_steps_away_from_zero_active"] = sub["steps_away_from_zero_active"].mean()
+
+        if "start_distance_to_zero_active" in sub.columns:
+            row["mean_start_distance_active"] = sub["start_distance_to_zero_active"].mean()
+
+        if "end_distance_to_zero_active" in sub.columns:
+            row["mean_end_distance_active"] = sub["end_distance_to_zero_active"].mean()
+
+        # Successful trials only
+        if not succ.empty:
+            if "duration_s_log" in succ.columns:
+                row["mean_total_trial_duration_success_s"] = succ["duration_s_log"].mean()
+
+            if "active_duration_s_log" in succ.columns:
+                row["mean_active_duration_success_s"] = succ["active_duration_s_log"].mean()
+
+            if "fraction_toward_zero_active" in succ.columns:
+                row["mean_directional_accuracy_success_active"] = succ["fraction_toward_zero_active"].mean()
+
+            if "net_progress_to_zero_active" in succ.columns:
+                row["mean_net_progress_success_active"] = succ["net_progress_to_zero_active"].mean()
+
+            if "path_efficiency_active" in succ.columns:
+                row["mean_path_efficiency_success_active"] = succ["path_efficiency_active"].mean()
+
+            if "steps_total_active" in succ.columns:
+                row["mean_steps_total_success_active"] = succ["steps_total_active"].mean()
+
+            if "start_distance_to_zero_active" in succ.columns:
+                row["mean_start_distance_success_active"] = succ["start_distance_to_zero_active"].mean()
+
+            if "end_distance_to_zero_active" in succ.columns:
+                row["mean_end_distance_success_active"] = succ["end_distance_to_zero_active"].mean()
+        else:
+            row["mean_total_trial_duration_success_s"] = np.nan
+            row["mean_active_duration_success_s"] = np.nan
+            row["mean_directional_accuracy_success_active"] = np.nan
+            row["mean_net_progress_success_active"] = np.nan
+            row["mean_path_efficiency_success_active"] = np.nan
+            row["mean_steps_total_success_active"] = np.nan
+            row["mean_start_distance_success_active"] = np.nan
+            row["mean_end_distance_success_active"] = np.nan
+
+        rows.append(row)
+
+    out = pd.DataFrame(rows).sort_values("start_position").reset_index(drop=True)
+    return out
+
+def save_excel_summary(outdir, trial_level, trial_df=None, trial_end_df=None, step_df=None):
+    excel_path = os.path.join(outdir, "analysis_tables.xlsx")
+
+    position_summary = build_position_summary_table(trial_level)
+
+    with pd.ExcelWriter(excel_path, engine="openpyxl") as writer:
+        if trial_level is not None and not trial_level.empty:
+            trial_level.to_excel(writer, sheet_name="trial_level_summary", index=False)
+
+        if position_summary is not None and not position_summary.empty:
+            position_summary.to_excel(writer, sheet_name="position_summary", index=False)
+
+        if trial_df is not None and not trial_df.empty:
+            trial_df.to_excel(writer, sheet_name="trial_rows", index=False)
+
+        if trial_end_df is not None and not trial_end_df.empty:
+            trial_end_df.to_excel(writer, sheet_name="trial_end_rows", index=False)
+
+        if step_df is not None and not step_df.empty:
+            step_df.to_excel(writer, sheet_name="step_rows", index=False)
+
+    return excel_path
 
 def main(h5_path):
     base = os.path.splitext(os.path.basename(h5_path))[0]
@@ -792,6 +931,14 @@ def main(h5_path):
     if not step_df.empty:
         step_df.to_csv(os.path.join(outdir, "step_rows.csv"), index=False)
 
+    excel_path = save_excel_summary(
+        outdir,
+        trial_level=trial_level,
+        trial_df=trial_df,
+        trial_end_df=trial_end_df,
+        step_df=step_df,
+    )
+
     save_text_summary(os.path.join(outdir, "summary.txt"), data["meta"], high_summary, trial_level)
 
     plot_trial_outcomes(trial_level, outdir)
@@ -804,12 +951,13 @@ def main(h5_path):
 
     print(f"Analysis saved to: {outdir}")
     print("Files created:")
+    print(f"Excel summary saved to: {excel_path}")
     for name in sorted(os.listdir(outdir)):
         print(" -", name)
 
 
 if __name__ == "__main__":
-    DEFAULT_H5 = r"\\freenasc\WhiskerStore\Users\Roelof\Tests December 8\Results\recording_data_260410_RE_N1.h5"
+    DEFAULT_H5 = r"\\freenasc\WhiskerStore\Users\Roelof\Tests December 8\Results\recording_data_260414_RE_N1.h5"
 
     if len(sys.argv) >= 2:
         h5_path = sys.argv[1]
