@@ -97,7 +97,7 @@ dir_switch_log = []
 trial_log = []
 
 
-# NEW: Debug and event logs
+#  Debug and event logs
 cmd_log = []          # (ts, cmd_sent)
 await_log = []        # (ts, awaiting_step_int)
 trial_end_log = []    # (ts, trial_counter, reason)
@@ -719,7 +719,7 @@ def process_data(data=None):
 
     ts = datetime.now().isoformat(timespec="milliseconds")
 
-    # NEW: per-tick debug logs
+    #  per-tick debug logs
     cmd_log.append((ts, cmd_sent))
     await_log.append((ts, int(awaiting_step)))
     goto_log.append((ts, int(awaiting_goto)))
@@ -856,7 +856,7 @@ def finalize():
             motor.create_dataset("dir_switch_t", data=np.array(t, dtype=dt_str))
             motor.create_dataset("dir_switch_dir", data=np.array(d))
 
-        # NEW: limit events
+        #  limit events
         if limit_log:
             t_lim, sym = zip(*limit_log)
             motor.create_dataset("limit_t", data=np.array(t_lim, dtype=dt_str))
@@ -877,7 +877,7 @@ def finalize():
             trial.create_dataset("lick_time", data=np.array(lwt, dtype=dt_str))
             trial.create_dataset("reward_delivered", data=np.array(deliv, dtype=int))
 
-        # NEW: trial end reasons
+        #  trial end reasons
         if trial_end_log:
             t_end, c_end, r_end = zip(*trial_end_log)
             trial = h5.require_group("trial")
@@ -885,7 +885,7 @@ def finalize():
             trial.create_dataset("end_counter", data=np.array(c_end))
             trial.create_dataset("end_reason", data=np.array(r_end, dtype=dt_str))
 
-        # NEW: debug group for per-tick cmd/awaiting_step
+        #  debug group for per-tick cmd/awaiting_step
         if cmd_log or await_log:
             debug = h5.create_group("debug")
             if cmd_log:
