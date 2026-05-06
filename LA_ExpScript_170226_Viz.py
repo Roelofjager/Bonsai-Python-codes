@@ -8,10 +8,10 @@ from datetime import datetime
 # --- USER SETTINGS ---
 # ============================================================
 
-BASE_PATH = r"\\freenasc\WhiskerStore\Users\Roelof\Tests December 8\Results"
-RECORDING_SPEC = "TESTMODE"
-FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
-FILE_PATH = f"{BASE_PATH}\\{FILE_NAME}"
+# BASE_PATH = r"\\freenasc\WhiskerStore\Users\Roelof\Tests December 8\Results"
+# RECORDING_SPEC = "TESTMODE"
+FILE_PATH= r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_NoiseTest04052026_Version5.h5"
+# FILE_NAME = f"{BASE_PATH}\\{FILE_NAME}"
 
 SAMPLE_RATE = 20000.0  # Hz (used for raw buffer unpacking)
 
@@ -399,36 +399,124 @@ if need_latch_fig:
 
 
 # ============================================================
-# --- FIGURE 5: RAW NEURAL DATA (optional) ---
+# --- FIGURE 5: RAW + DIFFERENTIATED NEURAL DATA PER CHANNEL ---
 # ============================================================
 
 if has_raw:
-    # Time base: use timestamps if present, else relative to first raw buffer timestamp
     t0_raw = datetime.fromisoformat(raw_t_raw[0])
-    raw_buf_t = np.array([(datetime.fromisoformat(x) - t0_raw).total_seconds() for x in raw_t_raw], dtype=float)
+    raw_buf_t = np.array(
+        [(datetime.fromisoformat(x) - t0_raw).total_seconds() for x in raw_t_raw],
+        dtype=float
+    )
 
-    n_buf, n_samp, n_ch = raw_data.shape
+    raw_data = np.asarray(raw_data)
+
+    if raw_data.ndim == 3:
+        n_buf, n_samp, n_ch = raw_data.shape
+
+    elif raw_data.ndim == 2:
+        n_buf, flat_len = raw_data.shape
+        n_ch = NUM_CHANNELS
+
+        if flat_len % n_ch != 0:
+            raise ValueError(
+                f"Cannot reshape raw_data with shape {raw_data.shape}: "
+                f"flat_len={flat_len} is not divisible by NUM_CHANNELS={n_ch}"
+            )
+
+        n_samp = flat_len // n_ch
+        raw_data = raw_data.reshape(n_buf, n_samp, n_ch)
+
+    else:
+        raise ValueError(f"Unexpected raw_data shape: {raw_data.shape}")
+
     dt = 1.0 / SAMPLE_RATE
 
-    raw_time = (raw_buf_t[:, None] + np.arange(n_samp, dtype=float)[None, :] * dt).ravel()
+    raw_time = (
+        raw_buf_t[:, None]
+        + np.arange(n_samp, dtype=float)[None, :] * dt
+    ).ravel()
+
     raw_flat = raw_data.reshape(-1, n_ch)
 
-    plt.figure(figsize=(16, 7))
-    ax = plt.gca()
-
-    offset = 0.0
-    spacing = np.nanstd(raw_flat) * 5.0 if np.nanstd(raw_flat) > 0 else 1.0
-
     for ch in range(n_ch):
-        ax.plot(raw_time, raw_flat[:, ch] + offset, lw=0.4, label=f"Neural ch {ch}")
-        offset += spacing
+        hw = SELECTED_CHANNELS[ch] if ch < len(SELECTED_CHANNELS) else ch
 
-    ax.set_title("Raw Neural Data")
-    ax.set_xlabel("Time (s)")
-    ax.set_ylabel("Voltage (offset per channel)")
-    ax.grid(True)
-    ax.legend(ncol=2)
-    plt.tight_layout()
+        # -----------------------------
+        # Raw trace, separate figure
+        # -----------------------------
+        plt.figure(figsize=(16, 4))
+        ax = plt.gca()
+
+        ax.plot(raw_time, raw_flat[:, ch], lw=0.4)
+
+        ax.set_title(f"Raw Neural Data - CH{hw}")
+        ax.set_xlabel("Time (s)")
+        ax.set_ylabel("Voltage")
+        ax.grid(True)
+        plt.tight_layout()
+
+        # -----------------------------
+        # Differentiated trace + threshold
+        # -----------------------------
+        trace_diff = np.diff(raw_flat[:, ch], prepend=raw_flat[0, ch])
+
+        diff_std = np.std(trace_diff)
+        diff_thr = -2.0 * diff_std
+
+        crossings = np.where(
+            (trace_diff[:-1] > diff_thr) &
+            (trace_diff[1:] <= diff_thr)
+        )[0]
+
+        # Channel-specific waveform colors
+        waveform_colors = ["tab:blue", "tab:green", "tab:purple", "tab:orange"]
+        wf_col = waveform_colors[ch % len(waveform_colors)]
+
+        plt.figure(figsize=(16, 4))
+        ax = plt.gca()
+
+        # Main differentiated waveform
+        ax.plot(
+            raw_time,
+            trace_diff,
+            lw=0.5,
+            color=wf_col,
+            label="Differentiated signal"
+        )
+
+        # Threshold line
+        ax.axhline(
+            diff_thr,
+            ls="--",
+            lw=1.2,
+            color="red",
+            label=f"Threshold = {diff_thr:.2f}"
+        )
+
+        # Threshold crossing markers
+        if crossings.size:
+
+            # Put markers slightly below threshold
+            marker_y = np.full_like(crossings, diff_thr - 0.15 * abs(diff_thr), dtype=float)
+
+            ax.scatter(
+                raw_time[crossings],
+                marker_y,
+                marker="|",
+                s=120,
+                color="black",
+                linewidths=1.5,
+                label="Spike crossings",
+                zorder=5
+            )
+
+        ax.set_title(f"Differentiated Neural Data + Spike Threshold - CH{hw}")
+        ax.set_xlabel("Time (s)")
+        ax.set_ylabel("dV")
+        ax.grid(True)
+        ax.legend()
+        plt.tight_layout()
 
 # ============================================================
 # --- FIGURE 6: TTL (optional) ---
