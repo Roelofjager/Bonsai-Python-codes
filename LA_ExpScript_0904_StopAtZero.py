@@ -11,7 +11,7 @@ import random
 # ============================================================
 
 NUM_CHANNELS = 2
-MAX_TRAVEL = 30
+MAX_TRAVEL = 10
 
 # Calibration and recalibration
 CALIB_STEPS = 30
@@ -35,7 +35,7 @@ REFRACTORY_MS = 1.0          # ms
 NOISE_SMOOTHING = 0.1        # running std EMA alpha
 
 # --- Channel selection (hardware IDs, e.g. Open Ephys) ---
-SELECTED_CHANNELS = [3, 33]   # any length
+SELECTED_CHANNELS = [63, 76]   # any length
 NUM_CHANNELS = len(SELECTED_CHANNELS)
 
 # Arduino
@@ -48,23 +48,23 @@ MIN_STEP_INTERVAL_S = 0.02
 
 # Saving
 BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
-RECORDING_SPEC = "TESTMODE"
+RECORDING_SPEC = "NoiseTest04052026_Version5"
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 
 # ============================================================
 # --- NEURAL MODE ---
 # ============================================================
 
-SIMULATE_NEURAL_DATA = True   # True = fake firing rates, False = Bonsai buffers
+SIMULATE_NEURAL_DATA = False   # True = fake firing rates, False = Bonsai buffers
 
 # ============================================================
 # --- TTL / REWARD SETTINGS ---
 # ============================================================
 
-EXPECT_TTL = True              # True if TTL stream is connected
+EXPECT_TTL = False              # True if TTL stream is connected
 TTL_HIGH_THRESHOLD = 0.5
 TTL_DEBOUNCE_SAMPLES = 3
-SAVE_TTL_DATA = True
+SAVE_TTL_DATA = False
 
 
 # ============================================================
@@ -73,14 +73,18 @@ SAVE_TTL_DATA = True
 
 RUN_ENABLED = False
 start_pressed_time = None
+start_pressed_perf = None
+start_pressed_camera_frame = None
+start_pressed_camera_timestamp = None
+start_pressed_camera_t_perf = None
 
 # ============================================================
 # DRY RUN SWITCH
 # ============================================================
-DRY_RUN = True
+DRY_RUN = False
 if DRY_RUN:
     SIMULATE_NEURAL_DATA = True
-    EXPECT_TTL = True  
+    EXPECT_TTL = False  
 
 # =============================================================
 # --- DEFERRED LATCH RESET ---
@@ -93,8 +97,8 @@ DEFER_LATCH_RESET = False
 ENABLE_REWARD = True
 REWARD_FROM_ARDUINO = True   # If True, Arduino handles rewards based on its own logic. If False, Python will trigger rewards based on SUCCESS_MODE and REWARD_GATE_MODE.
 
-SUCCESS_MODE = "LICK"   # "POSITION" or "LICK" or "BOTH"
-REWARD_GATE_MODE = "LICK"   # "POSITION" or "LICK" or "BOTH"
+SUCCESS_MODE = "POSITION"   # "POSITION" or "LICK" or "BOTH"
+REWARD_GATE_MODE = "POSITION"   # "POSITION" or "LICK" or "BOTH"
 
 LICK_WINDOW_S = 2.0
 
@@ -104,9 +108,9 @@ LICK_WINDOW_S = 2.0
 # ============================================================
 
 MAX_TRIAL_DURATION = 45.0
-HOLD_TIME_REQUIRED = 1.0
+HOLD_TIME_REQUIRED = 0.0
 REST_TIME = 10.0
-POSITION_TOLERANCE = 2
+POSITION_TOLERANCE = 0.0
 
 # ============================================================
 # --- INTERNAL STATE ---
@@ -133,9 +137,19 @@ time_history = []
 raw_neural_log = []
 raw_neural_time_log = []
 
+# Threshold logging
+spike_thr_log = []
+spike_thr_time_log = []
+
 # TTL (reward / lick port)
 ttl_data_log = []
 ttl_time_log = []
+
+# Camera frame logging
+camera_frame_log = []  # (frame_number, camera_timestamp, t_wall, t_perf)
+latest_camera_frame_number = None
+latest_camera_timestamp = None
+latest_camera_t_perf = None
 
 ttl_pulse_detected = False
 last_ttl_pulse_time = None
@@ -430,6 +444,7 @@ def detect_spikes(trace_diff: np.ndarray, ch_idx: int) -> np.ndarray:
     Negative threshold crossings with adaptive running std.
     """
     global _running_std
+    global spike_thr_log, spike_thr_time_log
 
     std_now = float(np.std(trace_diff))
     if _running_std[ch_idx] == 0.0:
@@ -441,6 +456,12 @@ def detect_spikes(trace_diff: np.ndarray, ch_idx: int) -> np.ndarray:
         )
 
     thr = -THRESH_STD * _running_std[ch_idx]
+
+    if len(spike_thr_log) == 0 or len(spike_thr_log[-1]) == NUM_CHANNELS:
+        spike_thr_log.append([np.nan] * NUM_CHANNELS)
+        spike_thr_time_log.append(datetime.now().isoformat(timespec="milliseconds"))
+
+    spike_thr_log[-1][ch_idx] = thr
 
     crossings = np.where(
         (trace_diff[:-1] > thr) & (trace_diff[1:] <= thr)
@@ -764,6 +785,41 @@ def start_positioning_move() -> str:
     ok = go_to_position(target_clipped)
     return f"G{target_clipped}" if ok else "G_FAIL"
 
+
+# ============================================================
+# Camera frame logging (Bonsai hook)
+# ============================================================
+
+def process_camera_frame(data=None):
+    """
+    Bonsai hook for camera metadata.
+    Expects zipped Basler metadata:
+    (ImageNumber, Timestamp)
+    """
+    global latest_camera_frame_number
+    global latest_camera_timestamp
+    global latest_camera_t_perf
+
+    if data is None:
+        return 0
+
+    # Bonsai passes a .NET Tuple
+    frame_number = int(data.Item1)
+    camera_timestamp = int(data.Item2)
+
+    ts_wall = datetime.now().isoformat(timespec="milliseconds")
+    ts_perf = time.perf_counter()
+
+    latest_camera_frame_number = frame_number
+    latest_camera_timestamp = camera_timestamp
+    latest_camera_t_perf = ts_perf
+
+    camera_frame_log.append(
+        (frame_number, camera_timestamp, ts_wall, ts_perf)
+    )
+
+    return frame_number
+
 # ============================================================
 # --- TTL BUFFER PROCESSING (Bonsai hook) ---
 # ============================================================
@@ -784,9 +840,16 @@ def start_run(_=None):
     global ttl_was_high, last_lick_time_s, last_ttl_pulse_time
     global awaiting_step, last_cmd_time 
     global awaiting_goto, goto_target, commanded_target
+    global start_pressed_perf, start_pressed_camera_frame
+    global start_pressed_camera_timestamp, start_pressed_camera_t_perf
+    global latest_camera_frame_number, latest_camera_timestamp, latest_camera_t_perf
 
     RUN_ENABLED = True
     start_pressed_time = datetime.now().isoformat(timespec="milliseconds")
+    start_pressed_perf = time.perf_counter()
+    start_pressed_camera_frame = latest_camera_frame_number
+    start_pressed_camera_timestamp = latest_camera_timestamp
+    start_pressed_camera_t_perf = latest_camera_t_perf
 
     # Reset trial state
     trial_state = "CALIBRATING"
@@ -824,6 +887,8 @@ def start_run(_=None):
     header_printed = False
 
     print("\n[RUN] Start pressed. Calibration beginning.\n")
+    print(f"[RUN] Start frame = {start_pressed_camera_frame}")
+    print(f"[RUN] Start camera timestamp = {start_pressed_camera_timestamp}")
 
 
 def process_ttl(data):
@@ -889,17 +954,19 @@ def process_data(data=None):
     # ------------------------------------------------------------
     read_arduino_messages()
 
-    if not RUN_ENABLED:
-        if not header_printed:
-            print("\n" + "=" * 91)
-            print("Waiting for Start... (press the Start button (S) in Bonsai to begin)")
-            print("Warning: only press S after the ScanConnectedAmplifiers calibration message coming from the acquisition board in this terminal.")
-            print("This will take around 50 seconds. If the message doesn't appear, restarting Bonsai until it works is the most straightforward approach.")
-            print("When ending the simulation, it is necessary to press the 'End' button in Bonsai to trigger the finalize() function and save the data collected so far. If you just stop the script without pressing 'End', the data will be lost.")
-            print("=" * 91 + "\n")
-            
-            header_printed = True
-        return [0.0]
+    # NEW
+    if data is None:
+        if not RUN_ENABLED:
+            if not header_printed:
+                print("\n" + "=" * 91)
+                print("Waiting for Start... (press the Start button (S) in Bonsai to begin)")
+                print("Warning: only press S after the ScanConnectedAmplifiers calibration message coming from the acquisition board in this terminal.")
+                print("This will take around 50 seconds. If the message doesn't appear, restarting Bonsai until it works is the most straightforward approach.")
+                print("When ending the simulation, it is necessary to press the 'End' button in Bonsai to trigger the finalize() function and save the data collected so far. If you just stop the script without pressing 'End', the data will be lost.")
+                print("=" * 91 + "\n")
+                
+                header_printed = True
+            return [0.0]
 
 
     # ------------------------------------------------------------
@@ -1195,6 +1262,13 @@ def finalize():
         meta.attrs["dry_run"] = DRY_RUN
         meta.attrs["reward_gate_mode"] = REWARD_GATE_MODE
 
+        run = h5.create_group("run")
+        run.attrs["start_pressed_time"] = start_pressed_time if start_pressed_time is not None else ""
+        run.attrs["start_pressed_perf"] = start_pressed_perf if start_pressed_perf is not None else np.nan
+        run.attrs["start_pressed_camera_frame"] = start_pressed_camera_frame if start_pressed_camera_frame is not None else -1
+        run.attrs["start_pressed_camera_timestamp"] = start_pressed_camera_timestamp if start_pressed_camera_timestamp is not None else -1
+        run.attrs["start_pressed_camera_t_perf"] = start_pressed_camera_t_perf if start_pressed_camera_t_perf is not None else np.nan
+
         h5.create_dataset("firing_rate", data=np.array(fr_history))
         h5.create_dataset("thr_hi_hist", data=np.array(thr_hi_history))
         h5.create_dataset("thr_lo_hist", data=np.array(thr_lo_history))
@@ -1226,6 +1300,20 @@ def finalize():
             grp_trial.create_dataset("end_counter", data=np.array(c_e, dtype=int))
             grp_trial.create_dataset("end_reason", data=np.array(r_e, dtype=dt))
 
+        grp_neural = h5.require_group("neural")
+
+        if spike_thr_log:
+            grp_neural.create_dataset(
+                "spike_threshold",
+                data=np.array(spike_thr_log, dtype=float)
+            )
+
+            dt_spk = h5py.string_dtype(encoding="utf-8")
+            grp_neural.create_dataset(
+                "spike_threshold_timestamps",
+                data=np.array(spike_thr_time_log, dtype=dt_spk)
+            )
+
         grp_viz = h5.create_group("viz")
         # NEW: aligned timestamps for every viz snapshot
         dt_viz = h5py.string_dtype(encoding="utf-8")
@@ -1256,11 +1344,11 @@ def finalize():
         # ------------------------------------------------------------
         if (not SIMULATE_NEURAL_DATA) and raw_neural_log:
             raw = np.stack(raw_neural_log, axis=0)
-            h5.create_dataset("neural/raw_buffers", data=raw)
+            grp_neural.create_dataset("raw_buffers", data=raw)
 
             dt2 = h5py.string_dtype(encoding="utf-8")
-            h5.create_dataset(
-                "neural/raw_timestamps",
+            grp_neural.create_dataset(
+                "raw_timestamps",
                 data=np.array(raw_neural_time_log, dtype=dt2)
             )
 
@@ -1276,6 +1364,18 @@ def finalize():
                 "ttl/timestamps",
                 data=np.array(ttl_time_log, dtype=dt3)
             )
+
+        # ------------------------------------------------------------
+        # Camera frame metadata
+        # ------------------------------------------------------------
+        if camera_frame_log:
+            fnum, cts, twall, tperf = zip(*camera_frame_log)
+
+            cam = h5.create_group("camera")
+            cam.create_dataset("frame_number", data=np.array(fnum, dtype=int))
+            cam.create_dataset("camera_timestamp", data=np.array(cts, dtype=np.int64))
+            cam.create_dataset("t_wall", data=np.array(twall, dtype=dt))
+            cam.create_dataset("t_perf", data=np.array(tperf))
 
     if arduino is not None and serial_alive:
         try:
