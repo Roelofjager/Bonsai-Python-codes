@@ -30,7 +30,7 @@ DIP_MAG = (15, 45)
 # Live data acquisition
 SAMPLE_RATE = 20000          # Hz
 SAMPLES_PER_BUFFER = 4096
-THRESH_STD = 2.0             # spike detection threshold (SDs)
+THRESH_STD = 5.0             # spike detection threshold (SDs)
 REFRACTORY_MS = 1.0          # ms
 NOISE_SMOOTHING = 0.1        # running std EMA alpha
 
@@ -1363,7 +1363,7 @@ def finalize():
             h5.create_dataset(
                 "ttl/timestamps",
                 data=np.array(ttl_time_log, dtype=dt3)
-            )
+            ) 
 
         # ------------------------------------------------------------
         # Camera frame metadata
