@@ -1,6 +1,5 @@
 # ============================================================
 # Rotary Encoder Trial Script (DISCRETE ENCODER + LOCK MODE)
-# 02-04 UPDATE: Allows continuous movement to new random start during positioning
 # ============================================================
 
 import time
@@ -19,7 +18,7 @@ PORT = "COM3"
 BAUD = 115200
 
 BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
-RECORDING_SPEC = "260408_RE_N2"  # used in file name; update for each new recording
+RECORDING_SPEC = "Cameratrial"  # used in file name; update for each new recording
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 
 MAX_TRIAL_DURATION = 45.0
@@ -134,6 +133,7 @@ trial_start_time = None
 hold_start_time = None
 last_trial_end = None
 trial_success = False
+start_pressed_camera_t_perf = None
 
 last_mode_sent = None
 
@@ -141,6 +141,17 @@ start_target = 0
 active_target = 0
 
 header_printed = False
+
+# Camera frame logging
+camera_frame_log = []  # (frame_number, camera_timestamp, t_wall, t_perf)
+latest_camera_frame_number = None
+latest_camera_timestamp = None
+latest_camera_t_perf = None
+
+# Run start logging
+start_pressed_perf = None
+start_pressed_camera_frame = None
+start_pressed_camera_timestamp = None
 
 # =========================
 # SERIAL HELPERS
@@ -600,6 +611,45 @@ try:
 except Exception as e:
     print("[SERIAL][ERROR]", e)
 
+# =========================
+# CAMERA METADATA PROCESSING (Bonsai hook)
+# =========================
+
+def process_camera_frame(data=None):
+    """
+    Bonsai hook for camera metadata.
+    Expects zipped Basler metadata:
+    (ImageNumber, Timestamp)
+
+    In Bonsai this comes from:
+    PylonCapture -> GrabResult -> ImageNumber
+    PylonCapture -> GrabResult -> Timestamp
+    zipped together.
+    """
+    global latest_camera_frame_number
+    global latest_camera_timestamp
+    global latest_camera_t_perf
+
+    if data is None:
+        return 0
+
+    # Bonsai passes a .NET Tuple
+    frame_number = int(data.Item1)
+    camera_timestamp = int(data.Item2)
+
+    ts_wall = datetime.now().isoformat(timespec="milliseconds")
+    ts_perf = time.perf_counter()
+
+    latest_camera_frame_number = frame_number
+    latest_camera_timestamp = camera_timestamp
+    latest_camera_t_perf = ts_perf
+
+    camera_frame_log.append(
+        (frame_number, camera_timestamp, ts_wall, ts_perf)
+    )
+
+    return frame_number
+
 # ============================================================
 # STARTUP PRINT BLOCK
 # ============================================================
@@ -640,11 +690,18 @@ def start_run(_=None):
     global awaiting_step, last_cmd_time
     global header_printed
     global awaiting_goto, goto_target, commanded_target
+    global start_pressed_perf, start_pressed_camera_frame, start_pressed_camera_timestamp
+    global latest_camera_frame_number, latest_camera_timestamp  
+    global latest_camera_t_perf, start_pressed_camera_t_perf
 
     RUN_ENABLED = True
     start_pressed_time = datetime.now().isoformat(timespec="milliseconds")
+    start_pressed_perf = time.perf_counter()
+    start_pressed_camera_frame = latest_camera_frame_number
+    start_pressed_camera_timestamp = latest_camera_timestamp
+    start_pressed_camera_t_perf = latest_camera_t_perf
 
-    # --- Recommended: reset run state so Trial 1 starts clean ---
+    # reset run state so Trial 1 starts clean 
     trial_state = "REST"
     trial_counter = 0
     trial_start_time = None
@@ -674,6 +731,8 @@ def start_run(_=None):
     set_mode_lock()
 
     print("\n[RUN] Start pressed. Run enabled. State reset. Beginning trials.\n")
+    print(f"[RUN] Start frame = {start_pressed_camera_frame}")
+    print(f"[RUN] Start camera timestamp = {start_pressed_camera_timestamp}")
 
 
 # =========================
@@ -838,6 +897,13 @@ def finalize():
         meta.attrs["ttl_debounce_samples"] = TTL_DEBOUNCE_SAMPLES
         meta.attrs["reward_gate_mode"] = REWARD_GATE_MODE
 
+        run = h5.create_group("run")
+        run.attrs["start_pressed_time"] = start_pressed_time if start_pressed_time is not None else ""
+        run.attrs["start_pressed_perf"] = start_pressed_perf if start_pressed_perf is not None else np.nan
+        run.attrs["start_pressed_camera_frame"] = start_pressed_camera_frame if start_pressed_camera_frame is not None else -1
+        run.attrs["start_pressed_camera_timestamp"] = start_pressed_camera_timestamp if start_pressed_camera_timestamp is not None else -1
+        run.attrs["start_pressed_camera_t_perf"] = start_pressed_camera_t_perf if start_pressed_camera_t_perf is not None else np.nan
+
         motor = h5.create_group("motor")
         if position_log:
             t, p = zip(*position_log)
@@ -922,6 +988,18 @@ def finalize():
                 "bonsai/ttl_timestamps",
                 data=np.array(ttl_time_log, dtype=dt_str)
             )
+        
+        # ------------------------------------------------
+        # Camera frame metadata
+        # ------------------------------------------------
+        if camera_frame_log:
+            fnum, cts, twall, tperf = zip(*camera_frame_log)
+
+            cam = h5.create_group("camera")
+            cam.create_dataset("frame_number", data=np.array(fnum, dtype=int))
+            cam.create_dataset("camera_timestamp", data=np.array(cts, dtype=np.int64))
+            cam.create_dataset("t_wall", data=np.array(twall, dtype=dt_str))
+            cam.create_dataset("t_perf", data=np.array(tperf))
 
     if arduino:
         arduino.close()
