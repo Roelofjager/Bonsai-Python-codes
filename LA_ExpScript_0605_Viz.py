@@ -7,7 +7,7 @@ from datetime import datetime
 # --- USER SETTINGS ---
 # ============================================================
 
-FILE_PATH = r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_NoiseTest04052026_Version5.h5"
+FILE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof\recording_data_BMIControl.h5"
 
 SAMPLE_RATE = 20000.0  # Hz
 
