@@ -35,7 +35,7 @@ REFRACTORY_MS = 1.0          # ms
 NOISE_SMOOTHING = 0.1        # running std EMA alpha
 
 # --- Channel selection (hardware IDs, e.g. Open Ephys) ---
-SELECTED_CHANNELS = [63, 76]   # any length
+SELECTED_CHANNELS = [9, 31]   # any length
 NUM_CHANNELS = len(SELECTED_CHANNELS)
 
 # Arduino
@@ -48,8 +48,10 @@ MIN_STEP_INTERVAL_S = 0.02
 
 # Saving
 BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
-RECORDING_SPEC = "NoiseTest04052026_Version5"
+RECORDING_SPEC = "BMIControl_V2"
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
+
+
 
 # ============================================================
 # --- NEURAL MODE ---
