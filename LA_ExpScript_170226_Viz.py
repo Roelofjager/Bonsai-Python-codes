@@ -10,7 +10,7 @@ from datetime import datetime
 
 # BASE_PATH = r"\\freenasc\WhiskerStore\Users\Roelof\Tests December 8\Results"
 # RECORDING_SPEC = "TESTMODE"
-FILE_PATH= r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_NoiseTest04052026_Version5.h5"
+FILE_PATH= r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_BMIControl_V2.h5"
 # FILE_NAME = f"{BASE_PATH}\\{FILE_NAME}"
 
 SAMPLE_RATE = 20000.0  # Hz (used for raw buffer unpacking)

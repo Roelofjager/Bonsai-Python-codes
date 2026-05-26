@@ -120,6 +120,7 @@ POSITION_TOLERANCE = 0.0
 
 step_count = 0
 last_recal_step = 0
+current_raw_buffer_index = None
 
 ema_fr = np.zeros(NUM_CHANNELS)
 baseline_store = [[] for _ in range(NUM_CHANNELS)]
@@ -142,6 +143,9 @@ raw_neural_time_log = []
 # Threshold logging
 spike_thr_log = []
 spike_thr_time_log = []
+spike_crossing_time_log = []
+spike_crossing_channel_log = []
+spike_crossing_sample_log = []
 
 # TTL (reward / lick port)
 ttl_data_log = []
@@ -442,11 +446,10 @@ def differentiate_signal(trace: np.ndarray) -> np.ndarray:
     return np.diff(trace, prepend=trace[0])
 
 def detect_spikes(trace_diff: np.ndarray, ch_idx: int) -> np.ndarray:
-    """
-    Negative threshold crossings with adaptive running std.
-    """
     global _running_std
     global spike_thr_log, spike_thr_time_log
+    global spike_crossing_time_log, spike_crossing_channel_log, spike_crossing_sample_log
+    global current_raw_buffer_index
 
     std_now = float(np.std(trace_diff))
     if _running_std[ch_idx] == 0.0:
@@ -459,11 +462,8 @@ def detect_spikes(trace_diff: np.ndarray, ch_idx: int) -> np.ndarray:
 
     thr = -THRESH_STD * _running_std[ch_idx]
 
-    if len(spike_thr_log) == 0 or len(spike_thr_log[-1]) == NUM_CHANNELS:
-        spike_thr_log.append([np.nan] * NUM_CHANNELS)
-        spike_thr_time_log.append(datetime.now().isoformat(timespec="milliseconds"))
-
-    spike_thr_log[-1][ch_idx] = thr
+    if current_raw_buffer_index is not None:
+        spike_thr_log[current_raw_buffer_index][ch_idx] = thr
 
     crossings = np.where(
         (trace_diff[:-1] > thr) & (trace_diff[1:] <= thr)
@@ -478,7 +478,16 @@ def detect_spikes(trace_diff: np.ndarray, ch_idx: int) -> np.ndarray:
         if int(c) - valid[-1] > refractory:
             valid.append(int(c))
 
-    return np.array(valid, dtype=int)
+    valid = np.array(valid, dtype=int)
+
+    ts = datetime.now().isoformat(timespec="milliseconds")
+    for s in valid:
+        global_sample = current_raw_buffer_index * SAMPLES_PER_BUFFER + int(s)
+        spike_crossing_time_log.append(ts)
+        spike_crossing_channel_log.append(ch_idx)
+        spike_crossing_sample_log.append(global_sample)
+
+    return valid
 
 def compute_fr_from_data(data) -> np.ndarray:
     """
@@ -951,6 +960,7 @@ def process_data(data=None):
     global ttl_was_high, DEFER_LATCH_RESET
     global ttl_pulse_detected, last_ttl_pulse_time, lick_detected, last_lick_time, reward_delivered
     global awaiting_goto, goto_target
+    global current_raw_buffer_index
     # ------------------------------------------------------------
     # Always read Arduino first
     # ------------------------------------------------------------
@@ -975,10 +985,24 @@ def process_data(data=None):
     # Raw neural data logging (LIVE mode only)
     # ------------------------------------------------------------
     if (not SIMULATE_NEURAL_DATA) and (data is not None):
-        raw_neural_log.append(np.asarray(data).copy())
-        raw_neural_time_log.append(
-            datetime.now().isoformat(timespec="milliseconds")
-        )
+        x_check = np.atleast_1d(data).astype(np.float32).ravel()
+        expected = NUM_CHANNELS * SAMPLES_PER_BUFFER
+
+        if x_check.size >= expected:
+            if x_check.size > expected:
+                x_check = x_check[:expected]
+
+            ts_raw = datetime.now().isoformat(timespec="milliseconds")
+
+            raw_neural_log.append(x_check.copy())
+            raw_neural_time_log.append(ts_raw)
+
+            spike_thr_log.append([np.nan] * NUM_CHANNELS)
+            spike_thr_time_log.append(ts_raw)
+
+            current_raw_buffer_index = len(raw_neural_log) - 1
+        else:
+            current_raw_buffer_index = None
 
     cmd_sent = "-"
     decision_val = None
@@ -1006,6 +1030,7 @@ def process_data(data=None):
         "lick_detected": lick_detected,
         "last_lick_time": last_lick_time if last_lick_time is not None else "",
         "reward_delivered": reward_delivered,
+        "current_raw_buffer_index": current_raw_buffer_index,
     }
 
     # ------------------------------------------------------------
@@ -1245,6 +1270,7 @@ def finalize():
         meta.attrs["selected_channels"] = SELECTED_CHANNELS
         meta.attrs["num_channels"] = NUM_CHANNELS
         meta.attrs["script"] = "BMI_Live_Acquisition"
+        meta.attrs["max_travel"] = MAX_TRAVEL  
         meta.attrs["simulate_neural_data"] = SIMULATE_NEURAL_DATA
         meta.attrs["neural_control_source"] = (
             "SIMULATED_FR" if SIMULATE_NEURAL_DATA else "LIVE_NEURAL_BUFFERS"
@@ -1314,6 +1340,19 @@ def finalize():
             grp_neural.create_dataset(
                 "spike_threshold_timestamps",
                 data=np.array(spike_thr_time_log, dtype=dt_spk)
+            )
+        if spike_crossing_sample_log:
+            grp_neural.create_dataset(
+                "spike_crossing_time",
+                data=np.array(spike_crossing_time_log, dtype=dt)
+            )
+            grp_neural.create_dataset(
+                "spike_crossing_channel",
+                data=np.array(spike_crossing_channel_log, dtype=int)
+            )
+            grp_neural.create_dataset(
+                "spike_crossing_sample",
+                data=np.array(spike_crossing_sample_log, dtype=int)
             )
 
         grp_viz = h5.create_group("viz")

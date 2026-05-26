@@ -7,7 +7,7 @@ from datetime import datetime
 # --- USER SETTINGS ---
 # ============================================================
 
-FILE_PATH = r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\Results\recording_data_BMIControl.h5"
+FILE_PATH = r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260511_N1_BMIControl_NewScript.h5"
 
 SAMPLE_RATE = 20000.0  # Hz
 
@@ -312,6 +312,66 @@ with h5py.File(FILE_PATH, "r") as h5:
         ttl_data = np.array(h5["ttl"]["data"][:])
         ttl_t_raw = parse_iso_list(h5["ttl"]["timestamps"][:])
 
+# ============================================================
+# --- ALIGN VIZ ARRAYS TO SAME LENGTH ---
+# ============================================================
+
+viz_lengths = [
+    len(t),
+    len(trial_state),
+    len(trial_counter),
+    len(ema_fr),
+    len(thr_hi),
+    len(thr_lo),
+    len(motor_pos),
+    len(target_pos),
+    len(decision),
+    len(awaiting_step),
+]
+
+if cmd is not None:
+    viz_lengths.append(len(cmd))
+if ttl_pulse_detected is not None:
+    viz_lengths.append(len(ttl_pulse_detected))
+if lick_detected is not None:
+    viz_lengths.append(len(lick_detected))
+if reward_delivered is not None:
+    viz_lengths.append(len(reward_delivered))
+
+n_viz = min(viz_lengths)
+
+if len(set(viz_lengths)) != 1:
+    print("[WARN] Viz dataset lengths differ:")
+    print(f"  t: {len(t)}")
+    print(f"  trial_state: {len(trial_state)}")
+    print(f"  ema_fr: {len(ema_fr)}")
+    print(f"  thr_hi: {len(thr_hi)}")
+    print(f"  thr_lo: {len(thr_lo)}")
+    print(f"  motor_pos: {len(motor_pos)}")
+    print(f"  target_pos: {len(target_pos)}")
+    print(f"  decision: {len(decision)}")
+    print(f"Using first {n_viz} aligned samples.")
+
+t = t[:n_viz]
+trial_state = trial_state[:n_viz]
+trial_counter = trial_counter[:n_viz]
+ema_fr = ema_fr[:n_viz]
+thr_hi = thr_hi[:n_viz]
+thr_lo = thr_lo[:n_viz]
+motor_pos = motor_pos[:n_viz]
+target_pos = target_pos[:n_viz]
+decision = decision[:n_viz]
+awaiting_step = awaiting_step[:n_viz]
+
+if cmd is not None:
+    cmd = cmd[:n_viz]
+if ttl_pulse_detected is not None:
+    ttl_pulse_detected = ttl_pulse_detected[:n_viz]
+if lick_detected is not None:
+    lick_detected = lick_detected[:n_viz]
+if reward_delivered is not None:
+    reward_delivered = reward_delivered[:n_viz]
+
 COL_FR = make_colors(NUM_CHANNELS, "tab10")
 COL_THR = make_colors(NUM_CHANNELS, "Set1")
 WAVEFORM_COLORS = ["tab:blue", "tab:green", "tab:purple", "tab:orange", "tab:brown", "tab:pink"]
@@ -510,29 +570,11 @@ if has_raw:
         n_ch=n_ch
     )
 
-    # ------------------------------------------------------------
-    # Load logged spike crossings if available
-    # ------------------------------------------------------------
-    has_logged_spikes = (
-        "spike_crossing_channel" in h5["neural"] and
-        "spike_crossing_sample" in h5["neural"]
-    )
-
     if has_logged_spikes:
-        spike_crossing_channel = np.array(
-            h5["neural"]["spike_crossing_channel"][:],
-            dtype=int
-        )
-        spike_crossing_sample = np.array(
-            h5["neural"]["spike_crossing_sample"][:],
-            dtype=int
-        )
         print("[INFO] Using logged acquisition spike crossings.")
     else:
-        spike_crossing_channel = None
-        spike_crossing_sample = None
         print("[WARN] No logged spike crossings found. Visualizer will reconstruct crossings.")
-
+        
     for ch in range(n_ch):
         hw = SELECTED_CHANNELS[ch] if ch < len(SELECTED_CHANNELS) else ch
         wf_col = WAVEFORM_COLORS[ch % len(WAVEFORM_COLORS)]

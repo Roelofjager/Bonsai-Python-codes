@@ -7,7 +7,7 @@ from datetime import datetime
 # --- USER SETTINGS ---
 # ============================================================
 
-FILE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof\recording_data_BMIControl.h5"
+FILE_PATH = r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_BMIControl_V2.h5"
 
 SAMPLE_RATE = 20000.0  # Hz
 
@@ -288,6 +288,20 @@ with h5py.File(FILE_PATH, "r") as h5:
         spike_thr = None
         spike_thr_t_raw = None
 
+    if has_spike_thr and spike_thr is not None:
+        print("\n[DEBUG] spike_threshold diagnostics")
+        print("spike_thr shape:", spike_thr.shape)
+        print("raw buffers:", raw_data.shape[0] if has_raw else "no raw")
+        print("NaN rows total:", np.sum(np.any(~np.isfinite(spike_thr), axis=1)))
+        print("Fully valid rows:", np.sum(np.all(np.isfinite(spike_thr), axis=1)))
+
+        for ch in range(spike_thr.shape[1]):
+            hw = SELECTED_CHANNELS[ch] if ch < len(SELECTED_CHANNELS) else ch
+            print(
+                f"CH{hw}: finite rows = "
+                f"{np.sum(np.isfinite(spike_thr[:, ch]))} / {spike_thr.shape[0]}"
+            )
+
     has_ttl = "ttl" in h5 and "data" in h5["ttl"] and "timestamps" in h5["ttl"]
     if has_ttl:
         ttl_data = np.array(h5["ttl"]["data"][:])
@@ -462,6 +476,19 @@ if has_raw:
 
     raw_data, n_buf, n_samp, n_ch = reshape_raw_data(raw_data, NUM_CHANNELS)
 
+    # Keep timestamps and buffers aligned
+    usable_buf = min(len(raw_buf_t), n_buf)
+
+    if len(raw_buf_t) != n_buf:
+        print(
+            f"[WARN] raw_timestamps ({len(raw_buf_t)}) and raw_buffers ({n_buf}) differ. "
+            f"Using first {usable_buf} matched buffers."
+        )
+
+    raw_data = raw_data[:usable_buf]
+    raw_buf_t = raw_buf_t[:usable_buf]
+
+    n_buf = usable_buf
     dt = 1.0 / SAMPLE_RATE
 
     raw_time = (

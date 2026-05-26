@@ -509,7 +509,7 @@ def compute_fr_from_data(data) -> np.ndarray:
         return np.zeros(NUM_CHANNELS, dtype=float)
 
     if x.size > expected:
-        x = x[:expected]\
+        x = x[:expected]
     
     buffer_counter += 1
 
