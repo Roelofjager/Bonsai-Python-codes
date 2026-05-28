@@ -134,6 +134,8 @@ hold_start_time = None
 last_trial_end = None
 trial_success = False
 start_pressed_camera_t_perf = None
+positioning_start_time = None
+POSITIONING_TIMEOUT_S = 5.0
 
 last_mode_sent = None
 
@@ -230,6 +232,7 @@ def go_to_position(target: int) -> bool:
 def read_arduino_messages():
     global motor_pos, last_motor_pos, awaiting_step, serial_alive
     global awaiting_goto, goto_target, commanded_target
+    global start_target, trial_state
 
     if not serial_alive or arduino is None:
         return
@@ -311,7 +314,43 @@ def read_arduino_messages():
                 dir_switch_log.append((ts, direction))
                 print(f"[LIMIT] Hit travel limit ({symbol})")
 
-            elif line.startswith("REWARD:") or line.startswith("REWARD_DONE") or line.startswith("REWARD_BLOCKED"):
+            elif line == "GOTO_BUSY":
+                print(f"[ARDUINO WARNING] GOTO_BUSY for target {goto_target}. Retrying next tick.")
+
+                awaiting_step = False
+                awaiting_goto = False
+                commanded_target = None
+                goto_target = None
+
+            elif line in ("INVALID_G_COMMAND", "TARGET_INVALID"):
+                print(f"[ARDUINO ERROR] {line} for goto target {goto_target}. Choosing new target.")
+
+                awaiting_step = False
+                awaiting_goto = False
+                commanded_target = None
+                goto_target = None
+
+                if trial_state == "POSITIONING":
+                    start_target = choose_random_start_target()
+                    print(f"[POSITIONING] New target = {start_target}")
+
+            elif line == "ALREADY_AT_TARGET":
+                print("[ARDUINO] Already at target.")
+
+                awaiting_step = False
+                awaiting_goto = False
+                commanded_target = None
+
+                if goto_target is not None:
+                    motor_pos = goto_target
+
+                goto_target = None
+
+            elif line == "MOVE_BUSY":
+                print("[ARDUINO WARNING] MOVE_BUSY.")
+                awaiting_step = False
+
+            elif line.startswith("REWARD:") or line.startswith("REWARD_DONE") or line.startswith("REWARD_BLOCKED") or line.startswith("REWARD_BUSY"):
                 print(f"[ARDUINO] {line}")
 
             elif line.startswith("MOVE_TO:"):
@@ -340,6 +379,9 @@ def read_arduino_messages():
 
                 if commanded_target is not None and motor_pos == commanded_target:
                     commanded_target = None
+            
+            elif line.startswith("MODE_CHANGE_BLOCKED"):
+                print(f"[ARDUINO WARNING] {line}")
 
     except Exception:
         serial_alive = False
@@ -358,7 +400,8 @@ def begin_positioning():
     global ttl_pulse_detected, last_ttl_pulse_time
     global reward_delivered, lick_detected, last_lick_time, last_lick_time_s
     global ttl_was_high
-    global awaiting_goto, goto_target, commanded_target
+    global awaiting_step, awaiting_goto, goto_target, commanded_target
+    global positioning_start_time
     
     ttl_was_high = False  # reset TTL edge memory at trial start
 
@@ -377,9 +420,11 @@ def begin_positioning():
     last_lick_time_s = None
 
     # Initialize goto state for positioning
+    awaiting_step = False
     awaiting_goto = False
     goto_target = None
     commanded_target = None
+    positioning_start_time = time.perf_counter()
 
     start_target = choose_random_start_target()
     set_mode_lock()
@@ -392,7 +437,7 @@ def begin_active_trial():
     global trial_state, trial_start_time, trial_success, hold_start_time
     global reward_delivered, lick_detected, last_lick_time, last_lick_time_s
     global ttl_was_high, ttl_pulse_detected, last_ttl_pulse_time
-    global awaiting_goto, goto_target, commanded_target
+    global awaiting_step, awaiting_goto, goto_target, commanded_target
 
     ttl_pulse_detected = False  # reset reward latch at ACTIVE entry (extra safety)
     last_ttl_pulse_time = None
@@ -411,6 +456,7 @@ def begin_active_trial():
     last_lick_time_s = None
 
     # Reset goto state at ACTIVE entry (extra safety)
+    awaiting_step = False
     awaiting_goto = False
     goto_target = None
     commanded_target = None
@@ -422,6 +468,7 @@ def begin_active_trial():
 
 def end_trial(success: bool, reason: str):
     global trial_state, last_trial_end, trial_success, hold_start_time
+    global awaiting_step, awaiting_goto, goto_target, commanded_target
 
     ts = datetime.now().isoformat(timespec="milliseconds")
     trial_end_log.append((ts, trial_counter, reason))
@@ -432,7 +479,11 @@ def end_trial(success: bool, reason: str):
     trial_success = False
     hold_start_time = None
 
-    # safe_write(b"a")  # rest enter beep (Arduino must support this)
+    awaiting_step = False
+    awaiting_goto = False
+    goto_target = None
+    commanded_target = None
+
     set_mode_lock()
     print("[STATE] REST")
     print(f"[TRIAL {trial_counter}] {'SUCCESS' if success else 'FAILURE'} ({reason})")
@@ -460,7 +511,8 @@ def update_trial_logic():
     global reward_delivered, lick_detected, last_lick_time, last_lick_time_s
     global ttl_was_high
     global DEFER_LATCH_RESET
-    global awaiting_goto, goto_target, commanded_target
+    global awaiting_step, awaiting_goto, goto_target, commanded_target
+    global start_target, positioning_start_time
 
     now = time.perf_counter()
     cmd_sent = "-"
@@ -473,9 +525,22 @@ def update_trial_logic():
         return cmd_sent
 
     if trial_state == "POSITIONING":
+        if positioning_start_time is not None and (now - positioning_start_time) > POSITIONING_TIMEOUT_S:
+            print(f"[POSITIONING ERROR] Timeout while moving to {start_target}. Retrying with new target.")
+
+            awaiting_step = False
+            awaiting_goto = False
+            commanded_target = None
+            goto_target = None
+
+            start_target = choose_random_start_target()
+            positioning_start_time = now
+
         cmd_sent = start_positioning_move()
+
         if motor_pos == start_target and not awaiting_goto:
             begin_active_trial()
+
         return cmd_sent
 
     if trial_state == "ACTIVE":
@@ -497,50 +562,46 @@ def update_trial_logic():
         else:
             raise ValueError(f"Invalid SUCCESS_MODE: {SUCCESS_MODE}")
 
-        # --------------------------
-        # 2) Apply hold logic only when it makes sense
+         # --------------------------
+        # 2) Apply success and hold logic
         # --------------------------
         if success_now:
             if hold_required:
+                # Start hold timer when the success condition is first reached
                 if not trial_success:
                     trial_success = True
                     hold_start_time = now
-                elif (now - hold_start_time) >= HOLD_TIME_REQUIRED:
-                    # Success confirmed after hold
+
+                hold_elapsed = now - hold_start_time
+
+                # With HOLD_TIME_REQUIRED = 0, this ends immediately
+                if hold_elapsed >= HOLD_TIME_REQUIRED:
                     if (not reward_delivered) and reward_gate_is_open(position_ok, lick_recent):
                         if deliver_reward():
                             reward_delivered = True
                             print("[REWARD] Delivered reward for successful trial")
                         else:
-                            print("[REWARD] Failed to deliver reward (serial issue)")
+                            print("[REWARD] Failed to deliver reward")
 
                     end_trial(True, f"SUCCESS_{SUCCESS_MODE}")
-
-                    # Consume per-trial latches
-                    # ttl_pulse_detected = False
-                    # lick_detected = False
-                    # ttl_was_high = False
-                    # last_lick_time_s = None
                     DEFER_LATCH_RESET = True
                     return cmd_sent
+
             else:
-                # LICK success: end immediately (hold doesn't make sense with buffer-level TTL)
+                # For lick-only success, no hold is needed
                 if (not reward_delivered) and reward_gate_is_open(position_ok, lick_recent):
                     if deliver_reward():
                         reward_delivered = True
                         print("[REWARD] Delivered reward for successful trial")
                     else:
-                        print("[REWARD] Failed to deliver reward (serial issue)")
+                        print("[REWARD] Failed to deliver reward")
 
                 end_trial(True, f"SUCCESS_{SUCCESS_MODE}")
-
-                # ttl_pulse_detected = False
-                # lick_detected = False
-                # ttl_was_high = False
-                # last_lick_time_s = None
                 DEFER_LATCH_RESET = True
                 return cmd_sent
+
         else:
+            # Success condition is no longer true, so reset the hold timer
             trial_success = False
             hold_start_time = None
 
@@ -549,15 +610,20 @@ def update_trial_logic():
         # --------------------------
         if (now - trial_start_time) >= MAX_TRIAL_DURATION:
             end_trial(False, "TIMEOUT")
+
             ttl_pulse_detected = False
             lick_detected = False
             reward_delivered = False
             ttl_was_high = False
             last_ttl_pulse_time = None
             last_lick_time_s = None
+
+            awaiting_step = False
             awaiting_goto = False
             goto_target = None
             commanded_target = None
+
+            return cmd_sent
 
     return cmd_sent
 
@@ -693,6 +759,7 @@ def start_run(_=None):
     global start_pressed_perf, start_pressed_camera_frame, start_pressed_camera_timestamp
     global latest_camera_frame_number, latest_camera_timestamp  
     global latest_camera_t_perf, start_pressed_camera_t_perf
+    global positioning_start_time
 
     RUN_ENABLED = True
     start_pressed_time = datetime.now().isoformat(timespec="milliseconds")
@@ -708,6 +775,7 @@ def start_run(_=None):
     hold_start_time = None
     last_trial_end = None
     trial_success = False
+    positioning_start_time = None
 
     # Reset latches
     ttl_pulse_detected = False

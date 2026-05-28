@@ -48,7 +48,7 @@ OUTPUT_DIR = Path(
 
 FIGURE_BASENAME = "figure_4_movement_aligned_psth_dominant_channel_offline_reconstructed"
 
-SAVE_DPI = 600
+SAVE_DPI = 700
 
 
 # ============================================================
@@ -133,6 +133,29 @@ MAX_RASTER_EVENTS = 5000
 # Optional smoothing for PSTH, in bins.
 # 0 or 1 = no smoothing.
 PSTH_SMOOTH_BINS = 0
+
+# ============================================================
+# DEFLECTION METRIC SETTINGS
+# ============================================================
+
+BASELINE_WINDOW = (-1.0, -0.5)
+PRE_MOVEMENT_WINDOW = (-0.25, 0.0)
+POST_MOVEMENT_WINDOW = (0.0, 0.25)
+
+# For peak deflection in the PSTH trace
+PRE_PEAK_WINDOW = (-0.5, 0.0)
+POST_PEAK_WINDOW = (0.0, 0.5)
+
+# ============================================================
+# PERMUTATION TEST SETTINGS
+# ============================================================
+
+RUN_PERMUTATION_TEST = True
+N_PERMUTATIONS = 100
+RANDOM_SEED = 42
+
+BASELINE_WINDOW = (-1.0, -0.5)
+PRE_MOVEMENT_WINDOW = (-0.25, 0.0)
 
 
 # ============================================================
@@ -262,6 +285,217 @@ def find_raw_buffer_dataset(h5):
         f"{available_text}"
     )
 
+def compute_event_binned_rates(aligned_spikes):
+    """
+    Convert aligned spike times into an event x time-bin matrix.
+
+    Each row is one movement event.
+    Each column is one time bin.
+    Values are crossing rates in Hz.
+    """
+    bin_edges = np.arange(-PRE_TIME_S, POST_TIME_S + BIN_SIZE_S, BIN_SIZE_S)
+    bin_centers = bin_edges[:-1] + BIN_SIZE_S / 2
+
+    if len(aligned_spikes) == 0:
+        return bin_centers, np.empty((0, len(bin_centers)))
+
+    rate_matrix = np.zeros((len(aligned_spikes), len(bin_centers)), dtype=float)
+
+    for i, rel_spikes in enumerate(aligned_spikes):
+        counts, _ = np.histogram(rel_spikes, bins=bin_edges)
+        rate_matrix[i, :] = counts / BIN_SIZE_S
+
+    return bin_centers, rate_matrix
+
+
+def summarize_window_from_rate_matrix(bin_centers, rate_matrix, window):
+    """
+    For each movement event, average the crossing rate within a time window.
+    Then summarize across events using the median and IQR.
+    """
+    if rate_matrix.shape[0] == 0:
+        return np.nan, np.nan, np.nan
+
+    start, end = window
+    keep = (bin_centers >= start) & (bin_centers < end)
+
+    if not np.any(keep):
+        return np.nan, np.nan, np.nan
+
+    event_rates = np.nanmean(rate_matrix[:, keep], axis=1)
+
+    median_rate = float(np.nanmedian(event_rates))
+    q25 = float(np.nanpercentile(event_rates, 25))
+    q75 = float(np.nanpercentile(event_rates, 75))
+
+    return median_rate, q25, q75
+
+
+def compute_median_baseline_subtracted_psth(aligned_spikes):
+    """
+    Compute a baseline-subtracted PSTH trace.
+
+    For each movement event:
+    - calculate binned crossing rate
+    - subtract that event's own baseline rate
+    Then calculate the median and IQR across events.
+    """
+    bin_centers, rate_matrix = compute_event_binned_rates(aligned_spikes)
+
+    if rate_matrix.shape[0] == 0:
+        return bin_centers, np.full_like(bin_centers, np.nan), np.full_like(bin_centers, np.nan), np.full_like(bin_centers, np.nan)
+
+    baseline_start, baseline_end = BASELINE_WINDOW
+    baseline_keep = (bin_centers >= baseline_start) & (bin_centers < baseline_end)
+
+    if not np.any(baseline_keep):
+        raise ValueError("No bins found inside BASELINE_WINDOW.")
+
+    event_baseline = np.nanmean(rate_matrix[:, baseline_keep], axis=1)
+    baseline_subtracted = rate_matrix - event_baseline[:, None]
+
+    median_trace = np.nanmedian(baseline_subtracted, axis=0)
+    q25_trace = np.nanpercentile(baseline_subtracted, 25, axis=0)
+    q75_trace = np.nanpercentile(baseline_subtracted, 75, axis=0)
+
+    return bin_centers, median_trace, q25_trace, q75_trace
+
+
+def peak_deflection_in_window(bin_centers, trace, window):
+    """
+    Return the largest absolute deflection within a window.
+    This captures either an increase or decrease before/after movement.
+    """
+    start, end = window
+    keep = (bin_centers >= start) & (bin_centers < end)
+
+    if not np.any(keep):
+        return np.nan
+
+    sub = trace[keep]
+
+    if len(sub) == 0 or np.all(~np.isfinite(sub)):
+        return np.nan
+
+    idx = np.nanargmax(np.abs(sub))
+    return float(sub[idx])
+
+def compute_psth_median(aligned_spikes):
+    """
+    Compute a median event-wise PSTH.
+
+    Each movement event is first converted into a binned crossing-rate trace.
+    The plotted PSTH is then the median across events for each time bin.
+    """
+    bin_edges = np.arange(-PRE_TIME_S, POST_TIME_S + BIN_SIZE_S, BIN_SIZE_S)
+    bin_centers = bin_edges[:-1] + BIN_SIZE_S / 2
+
+    if len(aligned_spikes) == 0:
+        nan_trace = np.full(len(bin_centers), np.nan)
+        return bin_centers, nan_trace, nan_trace, nan_trace
+
+    rate_matrix = np.zeros((len(aligned_spikes), len(bin_centers)), dtype=float)
+
+    for i, rel_spikes in enumerate(aligned_spikes):
+        hist, _ = np.histogram(rel_spikes, bins=bin_edges)
+        rate_matrix[i, :] = hist / BIN_SIZE_S
+
+    median_rate = np.nanmedian(rate_matrix, axis=0)
+    q25_rate = np.nanpercentile(rate_matrix, 25, axis=0)
+    q75_rate = np.nanpercentile(rate_matrix, 75, axis=0)
+
+    median_rate = moving_average(median_rate, PSTH_SMOOTH_BINS)
+    q25_rate = moving_average(q25_rate, PSTH_SMOOTH_BINS)
+    q75_rate = moving_average(q75_rate, PSTH_SMOOTH_BINS)
+
+    return bin_centers, median_rate, q25_rate, q75_rate
+
+def event_window_rate(rel_spikes, window):
+    """
+    Crossing rate for one event in one time window.
+    """
+    start, end = window
+    count = np.sum((rel_spikes >= start) & (rel_spikes < end))
+    return count / (end - start)
+
+
+def table_style_window_deflection(aligned_spikes):
+    """
+    Deflection metric that matches the thesis table:
+        median(pre-movement event rates) - median(baseline event rates)
+
+    This is the value reported as:
+        Deflection = Pre-movement median - Baseline median
+    """
+    if len(aligned_spikes) == 0:
+        return np.nan
+
+    baseline_rates = []
+    pre_rates = []
+
+    for rel_spikes in aligned_spikes:
+        baseline_rates.append(event_window_rate(rel_spikes, BASELINE_WINDOW))
+        pre_rates.append(event_window_rate(rel_spikes, PRE_MOVEMENT_WINDOW))
+
+    baseline_med = float(np.nanmedian(baseline_rates))
+    pre_med = float(np.nanmedian(pre_rates))
+
+    return pre_med - baseline_med
+
+
+def circular_shift_spike_times(spike_times, recording_duration_s, rng):
+    """
+    Circularly shift the full threshold-crossing time series.
+
+    This preserves the temporal structure of the threshold crossings, but breaks
+    the original alignment to motor events.
+    """
+    shift = rng.uniform(0, recording_duration_s)
+    shifted = (spike_times + shift) % recording_duration_s
+    return np.sort(shifted)
+
+
+def permutation_test_deflection(spike_times, event_times, recording_duration_s):
+    """
+    Test whether the observed movement-aligned deflection is larger than expected
+    under circularly shifted spike times.
+    """
+    rng = np.random.default_rng(RANDOM_SEED)
+
+    observed_aligned = collect_aligned_spikes(spike_times, event_times)
+    observed = table_style_window_deflection(observed_aligned)
+
+    null = np.zeros(N_PERMUTATIONS, dtype=float)
+
+    for i in range(N_PERMUTATIONS):
+        shifted_spikes = circular_shift_spike_times(
+            spike_times=spike_times,
+            recording_duration_s=recording_duration_s,
+            rng=rng,
+        )
+
+        shifted_aligned = collect_aligned_spikes(shifted_spikes, event_times)
+        null[i] = table_style_window_deflection(shifted_aligned)
+
+    # Two-sided p-value
+    p_two_sided = (np.sum(np.abs(null) >= abs(observed)) + 1) / (N_PERMUTATIONS + 1)
+
+    # Directional p-values can also be useful
+    p_greater = (np.sum(null >= observed) + 1) / (N_PERMUTATIONS + 1)
+    p_less = (np.sum(null <= observed) + 1) / (N_PERMUTATIONS + 1)
+
+    null_q025 = float(np.nanpercentile(null, 2.5))
+    null_q975 = float(np.nanpercentile(null, 97.5))
+
+    return {
+        "observed_deflection_hz": observed,
+        "null_mean_deflection_hz": float(np.nanmean(null)),
+        "null_q025_deflection_hz": null_q025,
+        "null_q975_deflection_hz": null_q975,
+        "p_two_sided": float(p_two_sided),
+        "p_greater": float(p_greater),
+        "p_less": float(p_less),
+    }
 
 # ============================================================
 # DATA LOADING
@@ -598,20 +832,19 @@ def reconstruct_and_detect_channel0_from_h5(h5_path):
 
     recording_duration_s = float(np.nanmax(raw_time_s) - np.nanmin(raw_time_s))
 
-    print("\n================ OFFLINE CHANNEL 0 DETECTION SUMMARY ================\n")
-    print(f"Buffers processed: {n_buffers_processed}")
-    print(f"Detected crossings, channel 0: {len(spike_time_s)}")
+    print(f"\n================ OFFLINE CHANNEL {DOMINANT_CHANNEL_INDEX} DETECTION SUMMARY ================\n")
+    print(f"Detected crossings, channel {DOMINANT_CHANNEL_INDEX}: {len(spike_time_s)}")
     print(f"Recording duration: {recording_duration_s:.2f} s")
 
     if recording_duration_s > 0:
         print(
-            f"Mean crossing rate, channel 0: "
+            f"Mean crossing rate, channel {DOMINANT_CHANNEL_INDEX}: "
             f"{len(spike_time_s) / recording_duration_s:.2f} Hz"
         )
 
     print(
-        "\nInterpretation note: these are offline re-detected threshold crossings "
-        "from corrected channel-0 buffers."
+        f"\nInterpretation note: these are offline re-detected threshold crossings "
+        f"from corrected channel {DOMINANT_CHANNEL_INDEX} buffers."
     )
     print("\n====================================================================\n")
 
@@ -754,10 +987,63 @@ def calculate_figure4_metrics(spike_data, motor):
 
     for condition, sub in motor.groupby("condition"):
         event_times = sub["event_time_s"].to_numpy()
-
         aligned = collect_aligned_spikes(spike_times_ch0, event_times)
 
-        baseline_rate, post_rate, delta = baseline_post_comparison(aligned)
+        perm = {
+            "observed_deflection_hz": np.nan,
+            "null_mean_deflection_hz": np.nan,
+            "null_q025_deflection_hz": np.nan,
+            "null_q975_deflection_hz": np.nan,
+            "p_two_sided": np.nan,
+            "p_greater": np.nan,
+            "p_less": np.nan,
+        }
+
+        if RUN_PERMUTATION_TEST:
+            perm = permutation_test_deflection(
+                spike_times=spike_times_ch0,
+                event_times=event_times,
+                recording_duration_s=spike_data["recording_duration_s"],
+            )
+
+        bin_centers, rate_matrix = compute_event_binned_rates(aligned)
+
+        baseline_med, baseline_q25, baseline_q75 = summarize_window_from_rate_matrix(
+            bin_centers,
+            rate_matrix,
+            BASELINE_WINDOW,
+        )
+
+        pre_med, pre_q25, pre_q75 = summarize_window_from_rate_matrix(
+            bin_centers,
+            rate_matrix,
+            PRE_MOVEMENT_WINDOW,
+        )
+
+        post_med, post_q25, post_q75 = summarize_window_from_rate_matrix(
+            bin_centers,
+            rate_matrix,
+            POST_MOVEMENT_WINDOW,
+        )
+
+        bs_bin_centers, median_bs_trace, q25_bs_trace, q75_bs_trace = (
+            compute_median_baseline_subtracted_psth(aligned)
+        )
+
+        pre_deflection = pre_med - baseline_med
+        post_deflection = post_med - baseline_med
+
+        peak_pre_deflection = peak_deflection_in_window(
+            bs_bin_centers,
+            median_bs_trace,
+            PRE_PEAK_WINDOW,
+        )
+
+        peak_post_deflection = peak_deflection_in_window(
+            bs_bin_centers,
+            median_bs_trace,
+            POST_PEAK_WINDOW,
+        )
 
         selected_channels = spike_data["selected_channels"]
 
@@ -776,13 +1062,39 @@ def calculate_figure4_metrics(spike_data, motor):
                 len(spike_times_ch0) / spike_data["recording_duration_s"]
                 if spike_data["recording_duration_s"] > 0 else np.nan
             ),
-            "baseline_rate_hz_minus1_to_minus0p5": baseline_rate,
-            "post_rate_hz_0_to_0p5": post_rate,
-            "post_minus_baseline_hz": delta,
+
+            "baseline_window": f"{BASELINE_WINDOW[0]} to {BASELINE_WINDOW[1]} s",
+            "pre_movement_window": f"{PRE_MOVEMENT_WINDOW[0]} to {PRE_MOVEMENT_WINDOW[1]} s",
+            "post_movement_window": f"{POST_MOVEMENT_WINDOW[0]} to {POST_MOVEMENT_WINDOW[1]} s",
+
+            "baseline_median_rate_hz": baseline_med,
+            "baseline_q25_rate_hz": baseline_q25,
+            "baseline_q75_rate_hz": baseline_q75,
+
+            "pre_movement_median_rate_hz": pre_med,
+            "pre_movement_q25_rate_hz": pre_q25,
+            "pre_movement_q75_rate_hz": pre_q75,
+
+            "post_movement_median_rate_hz": post_med,
+            "post_movement_q25_rate_hz": post_q25,
+            "post_movement_q75_rate_hz": post_q75,
+
+            "pre_minus_baseline_median_hz": pre_deflection,
+            "post_minus_baseline_median_hz": post_deflection,
+
+            "peak_pre_movement_deflection_hz": peak_pre_deflection,
+            "peak_post_movement_deflection_hz": peak_post_deflection,
+
+            "perm_observed_deflection_hz": perm["observed_deflection_hz"],
+            "perm_null_mean_deflection_hz": perm["null_mean_deflection_hz"],
+            "perm_null_q025_deflection_hz": perm["null_q025_deflection_hz"],
+            "perm_null_q975_deflection_hz": perm["null_q975_deflection_hz"],
+            "perm_p_two_sided": perm["p_two_sided"],
+            "perm_p_greater": perm["p_greater"],
+            "perm_p_less": perm["p_less"],
         })
 
     return pd.DataFrame(rows)
-
 
 def print_figure4_summary(metrics_df):
     print("\n================ MOVEMENT-ALIGNED PSTH SUMMARY ================\n")
@@ -808,25 +1120,74 @@ def print_figure4_summary(metrics_df):
         )
 
         print(
-            f"  Baseline rate (-1.0 to -0.5 s): "
-            f"{row['baseline_rate_hz_minus1_to_minus0p5']:.2f} Hz"
+            f"  Baseline median rate ({row['baseline_window']}): "
+            f"{row['baseline_median_rate_hz']:.2f} Hz "
+            f"[IQR {row['baseline_q25_rate_hz']:.2f} to "
+            f"{row['baseline_q75_rate_hz']:.2f}]"
         )
 
         print(
-            f"  Post-movement rate (0 to +0.5 s): "
-            f"{row['post_rate_hz_0_to_0p5']:.2f} Hz"
+            f"  Pre-movement median rate ({row['pre_movement_window']}): "
+            f"{row['pre_movement_median_rate_hz']:.2f} Hz "
+            f"[IQR {row['pre_movement_q25_rate_hz']:.2f} to "
+            f"{row['pre_movement_q75_rate_hz']:.2f}]"
         )
 
         print(
-            f"  Post - baseline: "
-            f"{row['post_minus_baseline_hz']:.2f} Hz"
+            f"  Post-movement median rate ({row['post_movement_window']}): "
+            f"{row['post_movement_median_rate_hz']:.2f} Hz "
+            f"[IQR {row['post_movement_q25_rate_hz']:.2f} to "
+            f"{row['post_movement_q75_rate_hz']:.2f}]"
         )
+
+        print(
+            f"  Pre - baseline median: "
+            f"{row['pre_minus_baseline_median_hz']:.2f} Hz"
+        )
+
+        print(
+            f"  Post - baseline median: "
+            f"{row['post_minus_baseline_median_hz']:.2f} Hz"
+        )
+
+        # print(
+        #     f"  Peak pre-movement deflection, baseline-subtracted median PSTH: "
+        #     f"{row['peak_pre_movement_deflection_hz']:.2f} Hz"
+        # )
+
+        # print(
+        #     f"  Peak post-movement deflection, baseline-subtracted median PSTH: "
+        #     f"{row['peak_post_movement_deflection_hz']:.2f} Hz"
+        # )
+
+        print(
+            f"  Permutation observed deflection: "
+            f"{row['perm_observed_deflection_hz']:.2f} Hz"
+        )
+
+        if "perm_p_two_sided" in metrics_df.columns:
+            print(
+                f"  Circular-shift permutation p-value, two-sided: "
+                f"{row['perm_p_two_sided']:.4f}"
+            )
+            print(
+                f"  Null 95% interval: "
+                f"{row['perm_null_q025_deflection_hz']:.2f} to "
+                f"{row['perm_null_q975_deflection_hz']:.2f} Hz"
+            )
+            print(
+                f"  Directional p-value, greater: "
+                f"{row['perm_p_greater']:.4f}"
+            )
+            print(
+                f"  Directional p-value, less: "
+                f"{row['perm_p_less']:.4f}"
+            )
 
         print()
 
     print("Interpretation note: these are offline threshold-crossing rates, not spike-sorted unit rates.")
     print("\n===============================================================\n")
-
 
 def save_outputs(spike_data, metrics_df, output_dir, basename):
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -892,6 +1253,46 @@ def plot_raster(ax, aligned_spikes, color, title):
     clean_axis(ax)
 
 
+def compute_psth_mean(aligned_spikes):
+    """
+    Compute mean PSTH in Hz across movement events.
+    This is better for plotting sparse threshold-crossing data than the median PSTH.
+    """
+    bin_edges = np.arange(-PRE_TIME_S, POST_TIME_S + BIN_SIZE_S, BIN_SIZE_S)
+    bin_centers = bin_edges[:-1] + BIN_SIZE_S / 2
+
+    if len(aligned_spikes) == 0:
+        return bin_centers, np.full(len(bin_centers), np.nan)
+
+    counts = np.zeros(len(bin_centers), dtype=float)
+
+    for rel_spikes in aligned_spikes:
+        hist, _ = np.histogram(rel_spikes, bins=bin_edges)
+        counts += hist
+
+    firing_rate_hz = counts / (len(aligned_spikes) * BIN_SIZE_S)
+    firing_rate_hz = moving_average(firing_rate_hz, PSTH_SMOOTH_BINS)
+
+    return bin_centers, firing_rate_hz
+
+
+def baseline_subtract_psth(bin_centers, fr):
+    """
+    Subtract the mean PSTH value in the baseline window.
+    Baseline window is defined by BASELINE_WINDOW.
+    """
+    baseline_keep = (
+        (bin_centers >= BASELINE_WINDOW[0]) &
+        (bin_centers < BASELINE_WINDOW[1])
+    )
+
+    if not np.any(baseline_keep):
+        return fr
+
+    baseline = np.nanmean(fr[baseline_keep])
+    return fr - baseline
+
+
 def plot_psth(ax, condition_to_aligned, condition_to_color, title):
     plotted_any = False
 
@@ -899,13 +1300,14 @@ def plot_psth(ax, condition_to_aligned, condition_to_color, title):
         if len(aligned) < MIN_EVENTS_PER_CONDITION:
             continue
 
-        bin_centers, fr = compute_psth(aligned)
+        bin_centers, fr = compute_psth_mean(aligned)
+        fr_bs = baseline_subtract_psth(bin_centers, fr)
 
         ax.plot(
             bin_centers,
-            fr,
+            fr_bs,
             color=condition_to_color.get(condition, COLOR_ALL),
-            linewidth=1.5,
+            linewidth=1.7,
             label=f"{condition} (n={len(aligned)})",
         )
 
@@ -916,15 +1318,23 @@ def plot_psth(ax, condition_to_aligned, condition_to_color, title):
         for aligned in condition_to_aligned.values():
             all_aligned.extend(aligned)
 
-        bin_centers, fr = compute_psth(all_aligned)
+        bin_centers, fr = compute_psth_mean(all_aligned)
+        fr_bs = baseline_subtract_psth(bin_centers, fr)
 
         ax.plot(
             bin_centers,
-            fr,
+            fr_bs,
             color=COLOR_ALL,
-            linewidth=1.5,
+            linewidth=1.7,
             label=f"All movements (n={len(all_aligned)})",
         )
+
+    ax.axhline(
+        0,
+        color="0.35",
+        linestyle="-",
+        linewidth=0.8,
+    )
 
     ax.axvline(
         0,
@@ -935,7 +1345,7 @@ def plot_psth(ax, condition_to_aligned, condition_to_color, title):
     )
 
     ax.set_xlim(-PRE_TIME_S, POST_TIME_S)
-    ax.set_ylabel("Crossing rate (Hz)")
+    ax.set_ylabel("Crossing rate relative to baseline (Hz)")
     ax.set_title(title, loc="left", fontsize=10)
 
     ax.legend(
@@ -949,11 +1359,10 @@ def plot_psth(ax, condition_to_aligned, condition_to_color, title):
     )
 
     clean_axis(ax)
-
 def set_shared_psth_ylim(axes, condition_to_aligned):
     """
     Set the same y-axis limits for all PSTH axes.
-    This makes forward and backward PSTHs visually comparable.
+    Uses baseline-subtracted mean PSTHs.
     """
     all_rates = []
 
@@ -961,24 +1370,21 @@ def set_shared_psth_ylim(axes, condition_to_aligned):
         if len(aligned) < MIN_EVENTS_PER_CONDITION:
             continue
 
-        _, fr = compute_psth(aligned)
-        fr = fr[np.isfinite(fr)]
-        if len(fr) > 0:
-            all_rates.extend(fr.tolist())
+        bin_centers, fr = compute_psth_mean(aligned)
+        fr_bs = baseline_subtract_psth(bin_centers, fr)
+
+        fr_bs = fr_bs[np.isfinite(fr_bs)]
+        if len(fr_bs) > 0:
+            all_rates.extend(fr_bs.tolist())
 
     if len(all_rates) == 0:
         return
 
-    ymin = float(np.min(all_rates))
-    ymax = float(np.max(all_rates))
-
-    padding = 0.08 * (ymax - ymin) if ymax > ymin else 1.0
-
-    ymin = ymin - padding
-    ymax = ymax + padding
+    ymax = max(abs(float(np.min(all_rates))), abs(float(np.max(all_rates))))
+    padding = 0.10 * ymax if ymax > 0 else 1.0
 
     for ax in axes[:, 1]:
-        ax.set_ylim(ymin, ymax)
+        ax.set_ylim(-(ymax + padding), ymax + padding)
 
 
 def make_figure_4(h5_path, motor_csv, output_dir, basename):
@@ -1039,7 +1445,7 @@ def make_figure_4(h5_path, motor_csv, output_dir, basename):
     fig, axes = plt.subplots(
         nrows=n_conditions,
         ncols=2,
-        figsize=(11.2, 3.4 * n_conditions),
+        figsize=(12.5, 7.4),
         gridspec_kw={
             "wspace": 0.34,
             "hspace": 0.42,
@@ -1105,8 +1511,8 @@ def make_figure_4(h5_path, motor_csv, output_dir, basename):
     set_shared_psth_ylim(axes, condition_to_aligned)
 
     fig.subplots_adjust(
-        left=0.10,
-        right=0.82,
+        left=0.09,
+        right=0.83,
         top=0.90,
         bottom=0.10,
     )

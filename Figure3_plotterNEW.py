@@ -39,7 +39,7 @@ H5_PATH =       Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Work
 OUTPUT_DIR = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\Figure3_outputs")
 FIGURE_BASENAME = "figure_3_online_neural_processing_validation_Chronic"
 
-SAVE_DPI = 600
+SAVE_DPI = 700
 
 # Choose which channel to show in raw/differentiated panels.
 # These are channel indices in the saved 2-channel data, not hardware IDs.
@@ -1113,7 +1113,7 @@ def make_figure_3(runtime_csv, motor_csv, h5_path, output_dir, basename):
     fig, axes = plt.subplots(
         nrows=4,
         ncols=1,
-        figsize=(11.2, 7.6),
+        figsize=(13.4, 7.8),
         gridspec_kw={
             "height_ratios": [1.05, 1.15, 1.45, 0.95],
             "hspace": 0.34,

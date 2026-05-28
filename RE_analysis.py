@@ -957,7 +957,7 @@ def main(h5_path):
 
 
 if __name__ == "__main__":
-    DEFAULT_H5 = r"\\freenasc\WhiskerStore\Users\Roelof\Tests December 8\Results\recording_data_260422_RE_N1.h5"
+    DEFAULT_H5 = r"C:\Users\rjager\Documents\MEP\Data\RE_Analysis\recording_data_260408_RE_N2.h5"
 
     if len(sys.argv) >= 2:
         h5_path = sys.argv[1]

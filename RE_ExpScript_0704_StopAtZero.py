@@ -134,6 +134,8 @@ hold_start_time = None
 last_trial_end = None
 trial_success = False
 start_pressed_camera_t_perf = None
+positioning_start_time = None
+POSITIONING_TIMEOUT_S = 5.0
 
 last_mode_sent = None
 
@@ -230,6 +232,7 @@ def go_to_position(target: int) -> bool:
 def read_arduino_messages():
     global motor_pos, last_motor_pos, awaiting_step, serial_alive
     global awaiting_goto, goto_target, commanded_target
+    global start_target, trial_state
 
     if not serial_alive or arduino is None:
         return
@@ -340,6 +343,38 @@ def read_arduino_messages():
 
                 if commanded_target is not None and motor_pos == commanded_target:
                     commanded_target = None
+            
+            elif line in ("INVALID_G_COMMAND", "TARGET_INVALID"):
+                print(f"[ARDUINO ERROR] {line} for goto target {goto_target}. Choosing new target.")
+
+                awaiting_step = False
+                awaiting_goto = False
+                commanded_target = None
+                goto_target = None
+
+                if trial_state == "POSITIONING":
+                    start_target = choose_random_start_target()
+                    print(f"[POSITIONING] New target = {start_target}")
+
+            elif line == "GOTO_BUSY":
+                print(f"[ARDUINO WARNING] GOTO_BUSY for target {goto_target}. Retrying next tick.")
+
+                awaiting_step = False
+                awaiting_goto = False
+                commanded_target = None
+                goto_target = None
+
+            elif line == "ALREADY_AT_TARGET":
+                print("[ARDUINO] Already at target.")
+
+                awaiting_step = False
+                awaiting_goto = False
+                commanded_target = None
+
+                if goto_target is not None:
+                    motor_pos = goto_target
+
+                goto_target = None
 
     except Exception:
         serial_alive = False
@@ -358,25 +393,26 @@ def begin_positioning():
     global ttl_pulse_detected, last_ttl_pulse_time
     global reward_delivered, lick_detected, last_lick_time, last_lick_time_s
     global ttl_was_high
-    global awaiting_goto, goto_target, commanded_target
+    global awaiting_step, awaiting_goto, goto_target, commanded_target
+    global positioning_start_time
+
+    positioning_start_time = time.perf_counter()
     
-    ttl_was_high = False  # reset TTL edge memory at trial start
+    ttl_was_high = False
 
     trial_state = "POSITIONING"
     trial_success = False
     hold_start_time = None
 
-    # Reset TTL reward latch at start of each trial
     ttl_pulse_detected = False
     last_ttl_pulse_time = None
 
-    # Reset per-trial reward/lick latches
     reward_delivered = False
     lick_detected = False
     last_lick_time = None
     last_lick_time_s = None
 
-    # Initialize goto state for positioning
+    awaiting_step = False
     awaiting_goto = False
     goto_target = None
     commanded_target = None
@@ -392,7 +428,7 @@ def begin_active_trial():
     global trial_state, trial_start_time, trial_success, hold_start_time
     global reward_delivered, lick_detected, last_lick_time, last_lick_time_s
     global ttl_was_high, ttl_pulse_detected, last_ttl_pulse_time
-    global awaiting_goto, goto_target, commanded_target
+    global awaiting_goto, goto_target, commanded_target, goto_target
 
     ttl_pulse_detected = False  # reset reward latch at ACTIVE entry (extra safety)
     last_ttl_pulse_time = None
@@ -411,6 +447,7 @@ def begin_active_trial():
     last_lick_time_s = None
 
     # Reset goto state at ACTIVE entry (extra safety)
+    awaiting_step = False
     awaiting_goto = False
     goto_target = None
     commanded_target = None
@@ -461,6 +498,7 @@ def update_trial_logic():
     global ttl_was_high
     global DEFER_LATCH_RESET
     global awaiting_goto, goto_target, commanded_target
+    global start_target, positioning_start_time, awaiting_step
 
     now = time.perf_counter()
     cmd_sent = "-"
@@ -473,9 +511,22 @@ def update_trial_logic():
         return cmd_sent
 
     if trial_state == "POSITIONING":
+        if positioning_start_time is not None and (now - positioning_start_time) > POSITIONING_TIMEOUT_S:
+            print(f"[POSITIONING ERROR] Timeout while moving to {start_target}. Retrying with new target.")
+
+            awaiting_step = False
+            awaiting_goto = False
+            commanded_target = None
+            goto_target = None
+
+            start_target = choose_random_start_target()
+            positioning_start_time = now
+
         cmd_sent = start_positioning_move()
+
         if motor_pos == start_target and not awaiting_goto:
             begin_active_trial()
+
         return cmd_sent
 
     if trial_state == "ACTIVE":
