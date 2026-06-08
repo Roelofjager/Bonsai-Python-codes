@@ -52,8 +52,8 @@ CHANNEL_INDEX = 0
 
 
 # Time window to inspect, in seconds from the start of raw neural logging.
-TRACE_START_S = 80
-TRACE_DURATION_S = 20
+TRACE_START_S = 180
+TRACE_DURATION_S = 30
 
 RAW_BUFFER_LAYOUT = "samples_by_channels"  # "channels_by_samples"
 # Alternative: "samples_by_channels"

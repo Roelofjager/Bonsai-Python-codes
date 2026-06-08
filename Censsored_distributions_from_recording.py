@@ -16,7 +16,7 @@ from scipy.stats import gaussian_kde
 # ]
 
 FILE_PATHS = [
-    Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_26056_N1_BLOCK001.h5")
+    Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_BMIControl_V2.h5")
 ]
 
 OUTPUT_DIR = FILE_PATHS[0].parent / "censored_random_baseline_analysis"

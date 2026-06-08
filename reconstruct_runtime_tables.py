@@ -10,7 +10,7 @@ from datetime import datetime
 # ============================================================
 
 FILE_PATH = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260515_N2_BLOCK001_reversed.h5"
+    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260512_N1_BMI_Block1V2.h5"
 )
 
 OUTPUT_DIR = FILE_PATH.parent / "runtime_tables"

@@ -35,11 +35,11 @@ import matplotlib.pyplot as plt
 # ============================================================
 
 MOTOR_CSV = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260512_N1_BMI_Block1V2_motor_table.csv"
+    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260515_N2_BLOCK002_motor_table.csv"
 )
 
 H5_PATH = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260512_N1_BMI_Block1V2.h5"
+    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260515_N2_BLOCK002.h5"
 )
 
 OUTPUT_DIR = Path(
@@ -57,8 +57,7 @@ SAVE_DPI = 700
 
 # Dominant saved channel to analyze.
 # This is the saved channel index in the HDF5 file.
-# For your case, dominant channel = saved channel 0.
-DOMINANT_CHANNEL_INDEX = 0
+DOMINANT_CHANNEL_INDEX = 1
 
 # Correct interpretation of old saved flattened buffers:
 #
@@ -151,8 +150,10 @@ POST_PEAK_WINDOW = (0.0, 0.5)
 # ============================================================
 
 RUN_PERMUTATION_TEST = True
-N_PERMUTATIONS = 100
+N_PERMUTATIONS = 1000
 RANDOM_SEED = 42
+USE_CACHED_CROSSINGS = False
+PERMUTATION_PROGRESS_EVERY = 100
 
 BASELINE_WINDOW = (-1.0, -0.5)
 PRE_MOVEMENT_WINDOW = (-0.25, 0.0)
@@ -467,7 +468,18 @@ def permutation_test_deflection(spike_times, event_times, recording_duration_s):
 
     null = np.zeros(N_PERMUTATIONS, dtype=float)
 
+    print(
+        f"  Running circular-shift permutation test with "
+        f"{N_PERMUTATIONS} permutations..."
+    )
+
     for i in range(N_PERMUTATIONS):
+        if (i + 1) % PERMUTATION_PROGRESS_EVERY == 0 or (i + 1) == N_PERMUTATIONS:
+            print(
+                f"    Permutation progress: {i + 1}/{N_PERMUTATIONS} "
+                f"({100 * (i + 1) / N_PERMUTATIONS:.1f}%)"
+            )
+
         shifted_spikes = circular_shift_spike_times(
             spike_times=spike_times,
             recording_duration_s=recording_duration_s,
@@ -1388,7 +1400,38 @@ def set_shared_psth_ylim(axes, condition_to_aligned):
 
 
 def make_figure_4(h5_path, motor_csv, output_dir, basename):
-    spike_data = reconstruct_and_detect_channel0_from_h5(h5_path)
+    cached_crossings_path = output_dir / f"{basename}_offline_channel0_crossings.csv"
+    cached_thresholds_path = output_dir / f"{basename}_offline_threshold_history.csv"
+
+    if USE_CACHED_CROSSINGS and cached_crossings_path.exists():
+        print(f"[CACHE] Loading detected crossings from: {cached_crossings_path}")
+
+        with h5py.File(h5_path, "r") as h5:
+            sample_rate, samples_per_buffer, num_channels, selected_channels = load_h5_metadata(h5)
+            raw_timestamps, runtime_t0, raw_time_s = load_raw_timestamps(h5)
+
+        crossing_df = pd.read_csv(cached_crossings_path)
+
+        spike_data = {
+            "spike_time_s": crossing_df["spike_time_s"].to_numpy(dtype=float),
+            "global_samples": crossing_df["global_sample"].to_numpy(dtype=int),
+            "buffer_indices": crossing_df["buffer_index"].to_numpy(dtype=int),
+            "sample_indices": crossing_df["sample_index_within_buffer"].to_numpy(dtype=int),
+            "runtime_t0": runtime_t0,
+            "sample_rate": sample_rate,
+            "samples_per_buffer": samples_per_buffer,
+            "num_channels": num_channels,
+            "selected_channels": selected_channels,
+            "recording_duration_s": float(np.nanmax(raw_time_s) - np.nanmin(raw_time_s)),
+            "threshold_df": (
+                pd.read_csv(cached_thresholds_path)
+                if cached_thresholds_path.exists()
+                else pd.DataFrame()
+            ),
+        }
+
+    else:
+        spike_data = reconstruct_and_detect_channel0_from_h5(h5_path)
 
     motor = load_motor_table(motor_csv)
     motor = align_motor_times_to_h5_clock(motor, spike_data["runtime_t0"])
