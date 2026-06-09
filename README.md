@@ -735,6 +735,10 @@ Bonsai Python Codebase Development Team
 
 Project code and analysis developed by Roelof Jager as part of a Master End Project.
 
+## License
+
+This repository is released under the MIT License. This means the code can be reused, modified, and distributed, provided that the license notice is included. See the `LICENSE` file for details.
+
 ## Further Reading
 
 * Bonsai framework: https://bonsai-rx.org/
