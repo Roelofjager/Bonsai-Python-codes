@@ -1,10 +1,11 @@
 # Py file that contains the trial implemented when the mouse is connected to the acquisition board
 import numpy as np
 import time
-import os
 import h5py
 from datetime import datetime
 import random
+from pathlib import Path
+import os
 
 # ============================================================
 # --- USER SETTINGS ---
@@ -48,7 +49,7 @@ SELECTED_CHANNELS = [9, 31]   # any length
 NUM_CHANNELS = len(SELECTED_CHANNELS)
 
 # Arduino
-PORT = "COM3"
+PORT = os.getenv("ARDUINO_PORT", "COM3")
 BAUD = 115200
 USE_ENCODER_MODE = False
 
@@ -56,8 +57,8 @@ USE_ENCODER_MODE = False
 MIN_STEP_INTERVAL_S = 0.02
 
 # Saving
-BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
-RECORDING_SPEC = "BMIControl_V2"
+BASE_PATH = Path(os.getenv("BONSAI_RECORDINGS_PATH", "./data/recordings"))
+RECORDING_SPEC = os.getenv("RECORDING_SPEC", "example_recording")
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 
 
