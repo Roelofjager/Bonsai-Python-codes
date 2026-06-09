@@ -743,9 +743,6 @@ Project code and analysis developed by Roelof Jager as part of a Master End Proj
 * Python pathlib documentation: https://docs.python.org/3/library/pathlib.html
 * Python environment variables with `os.getenv`: https://docs.python.org/3/library/os.html
 
-## License
-
-No license has been specified yet. Add a license file before public reuse if this repository is intended to be openly distributed.
 
 ## Last Updated
 
