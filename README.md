@@ -1,282 +1,752 @@
 # Bonsai Python Codes
 
-A comprehensive framework for **real-time brain-computer interface (BCI) experiments**, **neural data analysis**, and **publication-quality figure generation**. This codebase integrates the Bonsai reactive platform for closed-loop control, Arduino hardware interfaces, and neurophysiology recording systems (Open Ephys).
+This repository contains Python, Arduino, analysis, and plotting code used for a closed-loop brain-machine interface (BMI) and rotary encoder behavioural setup. The code was developed for a Master End Project focused on building and validating a pre-clinical BMI platform for head-fixed mice.
+
+The setup combines Bonsai, Python, Arduino, Open Ephys, a motorized lick-port stage, and HDF5-based data logging. The repository includes current experiment scripts, analysis scripts, figure-generation scripts, and setup documentation.
 
 ## Scientific Overview
 
-This project implements synchronized multi-modal recording for discrete behavioral tasks (Rotary Encoder, Large-Amplitude BMI):
-- **Neural recording** at 20 kHz via Open Ephys acquisition
-- **Real-time spike detection** with threshold crossing (5 SD) and refractory period enforcement
-- **BMI decoder** computing EMA-smoothed firing rates → motor commands
-- **Motorized control** via Arduino stepper/relay drivers with position feedback
-- **Reward gating** by position or lick sensors, solenoid pulse delivery
-- **Multi-modal synchronization** of neural, motor, camera, and TTL timing
-- **Post-hoc validation** with offline decoder replay and trial-level metrics
+The project implements synchronized multi-modal recording and control for behavioural and BMI experiments.
+
+The main system supports:
+
+* Neural recording through Open Ephys and Bonsai
+* Real-time threshold-based spike-event detection
+* Exponential moving average firing-rate estimation
+* Closed-loop BMI decoder output
+* Arduino-controlled motorized stage movement
+* Rotary encoder behavioural control
+* Position-based reward delivery
+* HDF5 data logging
+* Offline reconstruction, validation, and figure generation
+
+The code is intended for research use. It is not a clinical BMI system.
+
+## Repository Structure
+
+The repository is organized into the following main folders:
+
+```text
+Bonsai-Python-codes/
+├── Analysis and plotting codes/
+│   ├── Analysis codes/
+│   └── Plotting codes/
+├── Arduino codes/
+├── Bonsai workflows/
+├── Experiment codes/
+├── config_template.py
+├── .env.example
+├── SETUP_CONFIG.md
+├── requirements.txt
+├── .gitignore
+└── README.md
+```
+
+### Analysis and plotting codes
+
+This folder contains scripts for post-experiment processing and figure generation.
+
+The analysis scripts are used to:
+
+* Read HDF5 recordings
+* Reconstruct runtime, motor, trial, and neural-processing tables
+* Extract behavioural and BMI performance metrics
+* Run random-baseline comparisons
+* Perform offline replay of the neural-processing pipeline
+* Inspect raw neural waveforms and Open Ephys recordings
+* Generate CSV tables for plotting
+
+The plotting scripts are used to:
+
+* Generate thesis and publication-style figures
+* Visualize synchronized runtime behaviour
+* Plot BMI performance across recordings
+* Plot random-baseline analysis results
+* Plot behavioural learning and task execution
+* Plot neural-processing validation and movement-aligned activity
+
+### Arduino codes
+
+This folder contains the Arduino firmware used to control hardware components such as:
+
+* Stepper motor driver
+* Direction and step pins
+* Reward solenoid or relay output
+* Serial communication with Python
+* Position reporting back to the PC
+
+The Arduino communicates with Python through serial commands and status messages.
+
+### Bonsai workflows
+
+This folder contains Bonsai workflows used during acquisition and experiment control.
+
+These workflows are part of the full experimental setup and may need to be adjusted to match local hardware, Open Ephys configuration, serial ports, and data paths.
+
+### Experiment codes
+
+This folder contains the current experiment scripts used to run behavioural and BMI experiments.
+
+Main experiment scripts include:
+
+* Rotary encoder control scripts
+* Large-amplitude BMI control scripts
+* Real-time visualization scripts
+* Camera frame logging and validation scripts
+
+Older development versions were removed from the public repository to keep the codebase clean. A private local backup can be kept outside Git if older versions are needed later.
 
 ## HDF5 Data Structure
 
-All recordings follow a standardized hierarchical format:
+Recordings are saved in HDF5 format. Depending on the experiment mode and script version, files can contain groups such as:
+
+```text
+/meta
+/trial
+/motor
+/neural
+/camera
+/viz
+/firing_rate
+/bonsai
+/debug
 ```
-/meta            - Recording parameters (sample_rate, channels, acquisition system)
-/trial           - Trial outcomes (end_time, end_reason, success flag)
-/motor           - Motor commands and position feedback
-/neural          - Raw buffers (n_buffers × samples × channels), spike timestamps
-/camera          - Frame numbers and timestamps for video validation
-/viz             - Continuous state snapshots (trial state, firing rates, decoder output)
-/firing_rate     - EMA-smoothed neural firing rates
-/bonsai          - Trial state machine events and command timing
-/debug           - Debug event logs
+
+Typical contents include:
+
+```text
+/meta
+    Recording parameters, sample rate, selected channels, buffer size, task settings
+
+/trial
+    Trial counters, trial states, trial outcomes, success or timeout information
+
+/motor
+    Motor position, movement direction, command timestamps, step acknowledgements
+
+/neural
+    Raw neural buffers, raw timestamps, spike thresholds, threshold crossings
+
+/camera
+    Camera frame numbers and timestamps
+
+/viz
+    Runtime snapshots, trial state, decoder output, EMA firing rates, thresholds
+
+/firing_rate
+    Firing-rate estimates used for decoder analysis
+
+/bonsai
+    Bonsai-related timing and event information
+
+/debug
+    Optional debugging logs
 ```
 
-## Directory Structure
+The exact structure can differ between recording types and script versions. Some analysis scripts include HDF5 inspection utilities to print available groups and datasets.
 
-### **Analysis and plotting codes/**
-Post-experiment data processing and figure generation.
-
-#### *Analysis codes/*
-**Purpose:** Extract trial-level and session-level metrics from HDF5 recordings
-
-- **RE_analysis.py** - Rotary encoder task analysis; extracts trial outcomes, timing, behavioral metrics from `/trial`, `/motor`, `/bonsai` groups; normalizes ragged arrays → DataFrame conversion
-- **LA_analysis.py** - Large-amplitude neural signal analysis; reconstructs trial rows from continuous `/viz` snapshots for BMI recordings with mismatched array lengths
-- **AnalyseBMIRecordingsForSimulation.py** - Computes censored random baseline comparisons; generates random non-directed movement simulations and Z-scores vs random baseline for BMI control validation
-- **offline_decoder_replay_validation.py** - Offline spike detection and decoder replay; reconstructs raw neural buffers and re-runs full pipeline (threshold crossing → refractory filtering → EMA firing rates → decoder output) to validate online processing
-- **OpenEphysDataInspection.py** - Inspects Open Ephys binary recordings; applies line-noise notch filtering (50/100/150 Hz), FFT analysis, spectral visualization
-- **extract_session_summary.py** - Batch session processor; iterates multiple HDF5 files and generates summary statistics (success rates, trial counts, durations per session)
-- **analyze_rotary_h5.py** - Rotary encoder HDF5 analysis; encoder step tracking and position metrics
-- **reconstruct_runtime_tables.py** / **reconstruct_runtime_tables_bmi.py** - Reconstruct trial/motor/firing-rate CSV tables from HDF5 hierarchies
-- **SimulationLA.py** - Synthetic large-amplitude signal generation for testing spike detection and decoder logic
-
-**Key Workflows:** Load HDF5 → normalize ragged arrays → compute trial-level statistics → export CSV tables
-
-**Libraries:** h5py, pandas, numpy, scipy (wilcoxon, binomtest), matplotlib
-
-#### *Plotting codes/*
-**Purpose:** Generate publication-ready multi-panel figures from analyzed data
-
-- **Figure1_plotter.py** - Synchronized runtime overview (6+ panel layout); validates closed-loop system synchronization across trial state machine, motor position, target, decoder output, Arduino commands/steps, reward delivery; plots shared time axis with annotations
-- **Figure_RE_learning.py** - Behavioral learning curves across rotary encoder sessions (success rate by session, trial duration, path efficiency, success by starting position, target-directed steps, numerical summary)
-- **offline_replay_neural_to_action.py** - Neural-to-action pipeline reconstruction; plots raw waveforms, differentiated traces, spike events (threshold crossings), EMA firing rates, decoder output, Arduino motor steps with online vs offline comparison
-- **BMIStabilityPlotter_Summary.py** - Decoder stability metrics across sessions (temporal stability trends)
-- **Distributions_from_recording.py** / **Censsored_distributions_from_recording.py** - Trial outcome distributions (success/timeout) with optional censoring filters
-- **construct_RE_tables.py** / **check_RE_tables.py** - Build and validate rotary encoder analysis tables from HDF5
-- **Waveform_inspection.py** - Visual inspection of raw neural waveforms with spike event overlays
-
-**Styling:** Arial font, 9-11pt sizes, 0.8pt linewidths, 600-700 DPI for publication submissions
-
-### **Arduino codes/**
-Real-time hardware control firmware (C/Arduino IDE based).
-
-**Functionality (inferred from experiment scripts):**
-- Serial communication protocol (COM3, 115200 baud) with Bonsai
-- **Motor control:** Stepper driver pulse commands, forward/backward directional control, discrete encoder steps, configurable min interval (0.02 s), max travel limits (10-15 steps)
-- **Position feedback:** Rotary encoder reading and echo to host
-- **Reward delivery:** Solenoid relay TTL pulse triggering with adjustable pulse duration
-- **Real-time responsiveness:** Sub-millisecond command processing and state echo
-
-### **Experiment codes/**
-Real-time experimental control and data recording via Bonsai workflows.
-
-**Core Experiment Scripts:**
-- **RE_ExpScript_2605_StopAtZero.py** - Rotary encoder behavioral task; discrete motorized stage with lock mode, target-seeking, position-gated success conditions, serial Arduino control (COM3), HDF5 recording
-- **LA_Experiment_2105_StopAtZero.py** - Large-amplitude (LA) closed-loop BMI task; acquires 20 kHz neural buffers from Open Ephys/Bonsai, performs spike detection (threshold crossing, refractory filtering), computes EMA firing rates, runs decoder, commands Arduino motor steps + reward pulses, logs all data to HDF5
-- **LA_Experiment_2105_StopAtZero_Viz.py** - Real-time visualization companion; parallel process plotting trial state, firing rates, decoder output during recording
-- **Camera test codes/** - Camera frame logging and validation; records frame numbers, timestamps, perf_counter; estimates FPS; validates frame sequencing integrity
-
-**Task Variants:**
-- **RE_Mode_With_F_And_B_Control/** - Forward/backward directional motor control extension
-- **RE_Wheel_One_Direction_Only/** - Simplified unidirectional variant
-- **RE_assisted_wheel_control/** - Motor assist/resistance during task execution
-
-**Recording Parameters (Standardized):**
-- **Neural:** 20 kHz sample rate, 4096 samples/buffer, 2 channels, 5 SD spike threshold, 1 ms refractory period
-- **Motor:** Discrete encoder steps, 0.02 s minimum interval, 10-15 step max travel
-- **Reward:** Position-gated or lick-gated TTL pulses, Arduino-controlled solenoid duration
-- **Trial Control:** 45 s maximum trial duration, success conditions based on position/lick/combined logic
-
-##  Installation
+## Installation
 
 ### Requirements
-- Python 3.8 or higher
-- Required packages are listed in `requirements.txt`
 
-### Setup
+Use Python 3.8 or higher.
 
-1. Clone the repository:
-```bash
-git clone https://github.com/Roelofjager/Bonsai-Python-codes.git
-cd Bonsai-Python-codes
-```
+Install the required packages with:
 
-2. Install dependencies:
 ```bash
 pip install -r requirements.txt
 ```
 
-##  Dependencies
+If you use a virtual environment, activate it first.
 
-| Category | Libraries | Version | Purpose |
-|----------|-----------|---------|---------|
-| **Data I/O** | h5py | 3.15.1 | HDF5 hierarchical data storage |
-|  | pandas | 3.0.1 | Tabular data manipulation |
-|  | numpy | 2.3.5 | Numerical arrays and matrix operations |
-|  | openpyxl | 3.1.5 | Excel file I/O |
-| **Signal Processing** | scipy | 1.16.3 | Filtering (iirnotch, filtfilt), statistics (wilcoxon) |
-|  | scikit-learn | 1.8.0 | Machine learning, preprocessing |
-| **Visualization** | matplotlib | 3.10.7 | Publication-quality plotting |
-|  | seaborn | 0.13.2 | Statistical visualization |
-|  | pillow | 12.0.0 | Image I/O and processing |
-| **Neural/ML** | torch | 2.1.0+cu126 | Neural network decoders (CUDA 12.6) |
-|  | torchvision, torchinfo | 0.25.0+ | Vision models and inspection |
-| **Hardware/IO** | pyserial | 3.5 | Arduino serial communication |
-|  | opencv-python | 4.13.0.92 | Camera/video input and processing |
-| **Jupyter/Dev** | ipython, jupyter-core | 9.8.0, 5.9.1 | Interactive analysis notebooks |
-|  | ipykernel | 7.1.0 | Jupyter kernel |
+Example on Windows PowerShell:
 
-**Installation:**
-```bash
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 
-All dependencies are pinned to specific versions for reproducibility.
+Example on Linux or macOS:
 
-##  Usage
-
-### Running Analysis Scripts
-
-Extract trial metrics from a single HDF5 file:
 ```bash
-python "Analysis and plotting codes/Analysis codes/RE_analysis.py" --input recording.h5 --output analysis.csv
-python "Analysis and plotting codes/Analysis codes/LA_analysis.py" --input bmi_recording.h5
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
 ```
 
-Batch process multiple sessions:
-```bash
-python "Analysis and plotting codes/Analysis codes/extract_session_summary.py" --session_dir /path/to/recordings
+## Configuration and File Paths
+
+This repository does not use hardcoded local paths. Earlier development versions used machine-specific paths to local folders and lab network storage, but these paths have been removed for publication.
+
+Most scripts now use environment variables with safe fallback paths.
+
+A typical pattern is:
+
+```python
+Path(os.getenv("VARIABLE_NAME", "./data/example_folder"))
 ```
 
-Validate offline decoder:
-```bash
-python "Analysis and plotting codes/Analysis codes/offline_decoder_replay_validation.py" --input recording.h5 --output replay_results.csv
+This means:
+
+1. If the environment variable is set, the script uses that path.
+2. If the environment variable is not set, the script uses a safe local default path inside `./data/`.
+
+The `./data/` folder is intended for local data only and should not be committed to GitHub.
+
+## Quick Configuration Example
+
+Before running a script, set the relevant environment variables in your terminal.
+
+Example on Windows PowerShell:
+
+```powershell
+$env:LA_RESULTS_PATH = "D:\Data\LA results"
+$env:RUNTIME_TABLE_DIR = "D:\Data\LA results\runtime_tables"
+$env:ARDUINO_PORT = "COM3"
 ```
 
-Inspect Open Ephys recordings:
-```bash
-python "Analysis and plotting codes/Analysis codes/OpenEphysDataInspection.py" --ephys_dir /path/to/openephys
+Then run the script:
+
+```powershell
+python "Analysis and plotting codes\Plotting codes\your_script.py"
 ```
 
-### Running Plotting Scripts
+These variables only exist in the current PowerShell session. If you close the terminal, you need to set them again.
 
-Generate publication figures:
-```bash
-python "Analysis and plotting codes/Plotting codes/Figure1_plotter.py" --trial_table trial_table.csv --motor_table motor_table.csv --runtime_table runtime_table.csv --output fig1.png
+## Persistent Environment Variables on Windows
+
+To save an environment variable permanently for your Windows user account, use `setx`:
+
+```powershell
+setx LA_RESULTS_PATH "D:\Data\LA results"
+setx RUNTIME_TABLE_DIR "D:\Data\LA results\runtime_tables"
+setx ARDUINO_PORT "COM3"
 ```
 
-Plot behavioral learning curves:
+After using `setx`, close and reopen PowerShell or VS Code before running the scripts again.
+
+## Environment Variables on Linux or macOS
+
+For the current terminal session:
+
 ```bash
-python "Analysis and plotting codes/Plotting codes/Figure_RE_learning.py" --behavior_data sessions.csv
+export LA_RESULTS_PATH="/home/username/data/la_results"
+export RUNTIME_TABLE_DIR="/home/username/data/la_results/runtime_tables"
+export ARDUINO_PORT="/dev/ttyUSB0"
 ```
 
-### Running Experiments
+To make these variables persistent, add them to your shell configuration file, such as `~/.bashrc` or `~/.zshrc`.
 
-1. Start Bonsai with the appropriate workflow
-2. Run the experiment script:
+Example:
+
 ```bash
-python "Experiment codes/LA_Experiment_2105_StopAtZero.py"
+echo 'export LA_RESULTS_PATH="/home/username/data/la_results"' >> ~/.bashrc
+echo 'export RUNTIME_TABLE_DIR="/home/username/data/la_results/runtime_tables"' >> ~/.bashrc
+echo 'export ARDUINO_PORT="/dev/ttyUSB0"' >> ~/.bashrc
+source ~/.bashrc
 ```
 
-**Prerequisites:**
-- Open Ephys recording system configured and running
-- Arduino firmware loaded on microcontroller
-- Serial port COM3 available at 115200 baud
-- HDF5 output directory writable
-- Bonsai reactive framework running the experiment workflow
+## Common Environment Variables
 
-##  Project Context
+Most scripts in this repository use environment variables to find local data folders, input files, output folders, and hardware settings. This keeps the public code free of hardcoded local paths.
 
-### Core Workflows
+A typical script uses a pattern like this:
 
-1. **Real-Time Experiment Recording**
-   - Bonsai acquires neural data at 20 kHz from Open Ephys
-   - Spike detection applied in real-time (threshold crossing)
-   - EMA firing rates computed and fed to BMI decoder
-   - Decoder output commands Arduino stepper pulses
-   - Position feedback logged; rewards gated by task conditions
-   - All data (neural, motor, camera, rewards, state) written to HDF5
+```python
+Path(os.getenv("LA_RESULTS_PATH", "./data/la_results"))
+```
 
-2. **Post-Experiment Analysis**
-   - HDF5 files parsed and normalized (ragged arrays → DataFrames)
-   - Trial-level metrics extracted (success, duration, path efficiency)
-   - Firing rate statistics and decoder performance computed
-   - Results exported as CSV tables
+This means that the script first checks whether `LA_RESULTS_PATH` has been set on your computer. If it has not been set, the script falls back to the safe example folder `./data/la_results`.
 
-3. **Offline Decoder Validation**
-   - Raw neural buffers extracted from HDF5
-   - Spike detection re-applied offline (identical parameters)
-   - EMA firing rates and decoder output recomputed
-   - Compared against online recording for validation
+| Variable                        | Purpose                                                | Example                               |
+| ------------------------------- | ------------------------------------------------------ | ------------------------------------- |
+| `BONSAI_RECORDINGS_PATH`        | Folder where experiment scripts save new recordings    | `D:\Bonsai recordings\Results`        |
+| `LA_RESULTS_PATH`               | Folder containing BMI or LA analysis data              | `D:\Data\LA results`                  |
+| `RUNTIME_TABLE_DIR`             | Folder containing runtime, motor, and trial CSV tables | `D:\Data\LA results\runtime_tables`   |
+| `RE_ANALYSIS_DATA_DIR`          | Folder containing rotary encoder HDF5 recordings       | `D:\Data\RE_Analysis`                 |
+| `RE_ANALYSIS_TABLE_DIR`         | Folder containing rotary encoder analysis tables       | `D:\Data\RE_Analysis\analysis_tables` |
+| `BMI_PERFORMANCE_TABLE_DIR`     | Folder containing BMI performance tables               | `D:\Data\bmi_performance_tables`      |
+| `BMI_RANDOM_BASELINE_TABLE_DIR` | Folder containing BMI random-baseline tables           | `D:\Data\bmi_random_baseline_tables`  |
+| `OPEN_EPHYS_RECORDING_DIR`      | Folder containing an Open Ephys recording              | `D:\Data\OpenEphys\example_recording` |
+| `ARDUINO_PORT`                  | Arduino serial port                                    | `COM3`                                |
+| `ARDUINO_BAUDRATE`              | Arduino serial baud rate                               | `115200`                              |
 
-4. **Figure Generation**
-   - CSV tables loaded and merged on shared time axis
-   - Multi-panel layouts created (6+ panels per figure)
-   - Publication styling applied (Arial, 0.8pt lines, 600-700 DPI)
-   - Figures saved as PNG/PDF for submissions
+Some scripts also define more specific variables near the top of the file. These are usually related to one figure, one analysis step, or one recording selection.
 
-### Supported Behavioral Tasks
+Examples:
 
-- **Rotary Encoder (RE)** - Discrete motorized stage with target-seeking, position-feedback, discrete steps (0.02 s interval), max 10-15 steps
-- **Large-Amplitude (LA) BMI** - Closed-loop decoder with real-time neural feedback, position or lick-gated success, Arduino reward delivery
+```text
+RUNTIME_OVERVIEW_RECORDING_BASENAME
+TRIAL_EXECUTION_RECORDING_BASENAME
+NEURAL_PROCESSING_RECORDING_BASENAME
+MOVEMENT_PSTH_RECORDING_BASENAME
+OFFLINE_REPLAY_RECORDING_BASENAME
+WAVEFORM_INSPECTION_RECORDING_BASENAME
+SPIKE_TRAIN_RECORDING_BASENAME
+```
 
-This codebase supports:
-- **Real-time neural recording** from Open Ephys amplifiers (20 kHz multi-channel)
-- **Real-time spike detection** (threshold crossing, refractory filtering)
-- **BMI decoder implementation** (threshold crossing → EMA firing rate → motor output)
-- **Hardware integration** via serial Arduino communication (COM3, 115200 baud)
-- **Multi-modal synchronization** (neural ↔ motor ↔ camera ↔ rewards ↔ TTL)
-- **Publication-quality figure generation** with consistent styling
-- **Offline analysis and validation** pipelines
+These variables allow users to select a specific recording without editing the public code.
 
-##  Key Features
+## Environment Variables vs. `config.py`
 
-- ✅ **Synchronized closed-loop recording** - Neural buffers, motor commands, camera frames, TTL rewards all timestamped and aligned
-- ✅ **Real-time spike detection** - Threshold crossing with configurable refractory period (1 ms default)
-- ✅ **Online/offline decoder validation** - Identical spike detection and EMA firing rate computation for comparison
-- ✅ **Publication-quality figures** - Multi-panel layouts with consistent Arial styling, 600-700 DPI
-- ✅ **Batch session processing** - Single command to process multiple HDF5 recordings
-- ✅ **Open Ephys integration** - Direct support for Open Ephys binary data, notch filtering for line noise
-- ✅ **Arduino hardware control** - Serial stepper/relay control, position feedback, sub-millisecond responsiveness
-- ✅ **Flexible task variants** - RE with directional control, assisted modes, BMI decoder swapping
-- ✅ **Statistical validation** - Wilcoxon tests, Z-score comparisons, censored random baseline controls
+The main configuration method in this repository is the use of environment variables. This is the recommended and most reliable way to run the scripts on another computer.
 
-##  Notes
+The repository also includes `config_template.py`. This file can be copied to a private local file called `config.py` if users prefer to keep their local paths in one place. However, `config.py` is only used by scripts that explicitly import it. If a script uses `os.getenv` directly, then the environment variable should be set instead.
 
-- **Hardware Requirements:**
-  - Open Ephys recording system with neural amplifiers (20 kHz capable)
-  - Arduino microcontroller with stepper driver and relay circuit
-  - Motorized stage (rotary encoder or linear slide)
-  - Lick port with TTL sensor (optional, for reward gating)
-  - USB camera (optional, for video validation)
+In short:
 
-- **Data Format:**
-  - All recordings use HDF5 with standardized group structure
-  - CSV analysis tables (trial_table.csv, motor_table.csv, runtime_table.csv) generated from HDF5
-  - Figures saved as PNG (72-150 DPI for web) and PDF (600-700 DPI for publication)
+```text
+Recommended method: environment variables
+Optional helper: config.py
+Never commit: config.py or .env
+```
 
-- **Configuration:**
-  - Serial port COM3 hardcoded in experiment scripts; modify for different Arduino connections
-  - Spike detection threshold (5 SD) and refractory period (1 ms) adjustable per experiment
-  - EMA smoothing window, decoder parameters, and trial duration limits configurable
+## Optional Local Configuration Files
 
-- **Compatibility:**
-  - Tested with Bonsai 2.x reactive framework
-  - Open Ephys plugin API v0.5+
-  - Python 3.8+
-  - Windows 10/11 (Linux/macOS support untested)
+This repository also includes:
 
-##  Author
+```text
+config_template.py
+.env.example
+SETUP_CONFIG.md
+```
 
-Roelof Jager
+These files provide examples for local setup.
 
+You can either use environment variables directly, or create a private local configuration file. For most users, environment variables are the simplest option because this is how the cleaned public scripts are configured. The optional `config.py` approach is explained below for users who prefer a local configuration file.
 
----
+### Option 1: Environment Variables
 
-*Last updated: June 2026*
+This is the recommended option for most users.
+
+Set variables in your terminal before running a script:
+
+```powershell
+$env:LA_RESULTS_PATH = "D:\Data\LA results"
+python "Analysis and plotting codes\Plotting codes\your_script.py"
+```
+
+### Option 2: Local `.env` File
+
+Copy the example file:
+
+```bash
+cp .env.example .env
+```
+
+On Windows PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Then edit `.env` with your own paths.
+
+The `.env` file is ignored by Git and should not be committed.
+
+A `.env` file is only used if your workflow or script loads it, for example with `python-dotenv`. If the script does not load `.env`, set the variables directly in the terminal instead.
+
+### Option 3: Local `config.py`
+
+The file `config_template.py` is included as an example configuration file. Users can copy it to create their own private local configuration file:
+
+```bash
+cp config_template.py config.py
+```
+
+On Windows PowerShell:
+
+```powershell
+Copy-Item config_template.py config.py
+```
+
+After copying it, open `config.py` and replace the example paths with paths that match your own computer.
+
+Example:
+
+```python
+from pathlib import Path
+
+BONSAI_RECORDINGS_PATH = Path(r"D:\Bonsai recordings\Results")
+LA_RESULTS_PATH = Path(r"D:\Data\LA results")
+RUNTIME_TABLE_DIR = LA_RESULTS_PATH / "runtime_tables"
+
+RE_ANALYSIS_DATA_DIR = Path(r"D:\Data\RE_Analysis")
+RE_ANALYSIS_TABLE_DIR = RE_ANALYSIS_DATA_DIR / "analysis_tables"
+
+BMI_PERFORMANCE_TABLE_DIR = Path(r"D:\Data\bmi_performance_tables")
+BMI_RANDOM_BASELINE_TABLE_DIR = Path(r"D:\Data\bmi_random_baseline_tables")
+
+ARDUINO_PORT = "COM3"
+ARDUINO_BAUDRATE = 115200
+```
+
+The local `config.py` file is ignored by Git and should not be committed. This allows each user to keep their own file paths private.
+
+Important: `config.py` is only used by scripts that explicitly import it.
+
+For example, a script must contain something like:
+
+```python
+from config import LA_RESULTS_PATH, RUNTIME_TABLE_DIR
+```
+
+or:
+
+```python
+import config
+```
+
+If a script instead uses `os.getenv`, like this:
+
+```python
+Path(os.getenv("LA_RESULTS_PATH", "./data/la_results"))
+```
+
+then the script reads from environment variables, not directly from `config.py`.
+
+Therefore, there are two ways to use the configuration system:
+
+```text
+Method 1: Set environment variables directly
+Method 2: Use config.py in scripts that import it
+```
+
+For the cleaned public scripts in this repository, environment variables are the main method. The `config.py` file is mainly provided as an optional helper or reference for users who prefer to keep their local paths in one private place.
+
+## Example: Running an Experiment Script
+
+Before running an experiment script, set the recording output folder and Arduino port.
+
+Windows PowerShell:
+
+```powershell
+$env:BONSAI_RECORDINGS_PATH = "D:\Bonsai recordings\Results"
+$env:ARDUINO_PORT = "COM3"
+python "Experiment codes\LA_Experiment_2105_StopAtZero.py"
+```
+
+The script will save new recordings to the folder defined by `BONSAI_RECORDINGS_PATH`.
+
+## Example: Running a Plotting Script
+
+If a plotting script needs BMI performance tables, set the table directory first.
+
+```powershell
+$env:BMI_PERFORMANCE_TABLE_DIR = "D:\Data\bmi_performance_tables"
+python "Analysis and plotting codes\Plotting codes\your_bmi_performance_figure_script.py"
+```
+
+The script will read input CSV files from `BMI_PERFORMANCE_TABLE_DIR` and save output figures to the configured output folder.
+
+## Example: Running Random-Baseline Figure Scripts
+
+```powershell
+$env:BMI_RANDOM_BASELINE_TABLE_DIR = "D:\Data\bmi_random_baseline_tables"
+python "Analysis and plotting codes\Plotting codes\your_random_baseline_figure_script.py"
+```
+
+## Example: Running Offline Replay
+
+```powershell
+$env:LA_RESULTS_PATH = "D:\Data\LA results"
+$env:RUNTIME_TABLE_DIR = "D:\Data\LA results\runtime_tables"
+$env:OFFLINE_REPLAY_RECORDING_BASENAME = "example_recording"
+
+python "Analysis and plotting codes\Analysis codes\your_offline_replay_script.py"
+```
+
+The script will look for files such as:
+
+```text
+D:\Data\LA results\example_recording.h5
+D:\Data\LA results\runtime_tables\example_recording_runtime_table.csv
+D:\Data\LA results\runtime_tables\example_recording_motor_table.csv
+```
+
+## Data and Output Files
+
+Large data files are not included in this repository.
+
+Do not commit:
+
+```text
+*.h5
+*.hdf5
+*.npy
+*.npz
+large CSV output tables
+generated figure folders
+local data folders
+private configuration files
+```
+
+The `.gitignore` is set up to ignore common local data and configuration files.
+
+Recommended local structure:
+
+```text
+data/
+├── recordings/
+├── la_results/
+│   ├── runtime_tables/
+│   ├── bmi_performance_tables/
+│   └── bmi_random_baseline_tables/
+├── re_analysis/
+│   └── analysis_tables/
+├── open_ephys/
+└── figures/
+```
+
+## Usage Overview
+
+The codebase generally follows this workflow:
+
+```text
+Experiment recording
+    ↓
+HDF5 data file
+    ↓
+Runtime and analysis table reconstruction
+    ↓
+CSV summary tables
+    ↓
+Figure generation
+    ↓
+Thesis or publication output
+```
+
+## Main Workflows
+
+### 1. Real-Time Experiment Recording
+
+The experiment scripts can run behavioural or BMI tasks.
+
+Typical steps:
+
+1. Start the relevant Bonsai workflow.
+2. Make sure Open Ephys and Bonsai are configured.
+3. Connect the Arduino and check the correct serial port.
+4. Set `BONSAI_RECORDINGS_PATH` and `ARDUINO_PORT`.
+5. Run the Python experiment script.
+6. Check that the HDF5 output file is saved correctly.
+
+### 2. Post-Experiment Analysis
+
+Analysis scripts read HDF5 files and reconstruct structured CSV tables.
+
+These tables can include:
+
+* Runtime state samples
+* Trial-level outcomes
+* Motor position and step events
+* Decoder outputs
+* Firing-rate estimates
+* Random-baseline analysis values
+* Behavioural learning metrics
+
+### 3. Offline Decoder Replay
+
+Offline replay scripts reload saved raw neural buffers and rerun the neural-processing and decoder logic offline.
+
+This is useful for:
+
+* Validating the online pipeline
+* Inspecting raw-buffer reconstruction
+* Comparing online and offline processing
+* Generating corrected neural-processing figures
+
+### 4. Figure Generation
+
+Plotting scripts read CSV tables and create thesis-style figures.
+
+Figures are generally saved as:
+
+```text
+.png
+.pdf
+```
+
+Most figures use high-resolution settings suitable for thesis or publication use.
+
+## Hardware Notes
+
+The hardware setup can include:
+
+* Open Ephys acquisition system
+* Arduino microcontroller
+* Stepper motor driver
+* Motorized lick-port stage
+* Reward solenoid or relay
+* Rotary encoder
+* Optional camera
+* Optional lick or TTL sensor
+
+The Arduino port is set with:
+
+```text
+ARDUINO_PORT
+```
+
+Example:
+
+```powershell
+$env:ARDUINO_PORT = "COM3"
+```
+
+The default baud rate depends on the script, but many experiment scripts use:
+
+```text
+115200 baud
+```
+
+## Important Interpretation Notes
+
+The analysis scripts use threshold-crossing events. These are not spike-sorted single-unit spikes.
+
+Therefore, figures and analyses should be interpreted as:
+
+```text
+threshold-crossing activity
+```
+
+not as:
+
+```text
+single-unit activity
+```
+
+For older recordings, some scripts include offline raw-buffer reconstruction or offline decoder replay. These scripts are intended to validate and correct the neural-processing pipeline where needed.
+
+## Reproducibility Notes
+
+The repository contains code, not raw experimental data.
+
+To reproduce the figures, users need:
+
+1. The relevant HDF5 recordings
+2. Reconstructed CSV analysis tables
+3. Correct environment variables pointing to their local data folders
+4. The required Python packages from `requirements.txt`
+
+Because local file paths and raw data are not included, users must configure their own local data locations.
+
+## Cleaning and Publication Notes
+
+This repository has been cleaned for publication.
+
+The public version:
+
+* Removes machine-specific hardcoded paths
+* Uses environment variables for data locations
+* Excludes outdated development code
+* Excludes local data and generated outputs
+* Keeps current experiment, analysis, and plotting scripts
+
+A private backup of older development code may be kept outside Git, but it is not required for using the public repository.
+
+## Troubleshooting
+
+### File not found
+
+If a script cannot find a file, check the relevant environment variable.
+
+Example:
+
+```powershell
+echo $env:LA_RESULTS_PATH
+echo $env:RUNTIME_TABLE_DIR
+```
+
+Make sure the folder exists and contains the expected input files.
+
+### Arduino not found
+
+Check that the Arduino is connected and that the correct port is set.
+
+Windows:
+
+```powershell
+$env:ARDUINO_PORT = "COM3"
+```
+
+Linux:
+
+```bash
+export ARDUINO_PORT="/dev/ttyUSB0"
+```
+
+On Windows, the port can be checked in Device Manager under "Ports (COM & LPT)".
+
+### Environment variable not updating
+
+If you used `setx` on Windows, close and reopen PowerShell or VS Code. Persistent variables are not always available in terminals that were already open.
+
+### Script uses default example path
+
+If a script tries to use `./data/...`, then the relevant environment variable was probably not set.
+
+Set the correct variable before running the script.
+
+Example:
+
+```powershell
+$env:LA_RESULTS_PATH = "D:\Data\LA results"
+```
+
+### `config.py` does not seem to work
+
+Check whether the script actually imports `config.py`.
+
+If the script uses:
+
+```python
+os.getenv(...)
+```
+
+then set environment variables instead.
+
+## Security and Git Notes
+
+Do not commit:
+
+```text
+config.py
+.env
+local data folders
+recordings
+generated figures
+private lab paths
+large HDF5 files
+```
+
+Before making the repository public, it is recommended to run a scan such as:
+
+```powershell
+git grep -n -E "C:\\Users|freenasc|WhiskerStore|password|secret|api_key"
+```
+
+Expected result: no private paths or secrets. Placeholder examples in documentation are acceptable if they do not include real private paths.
+
+## Author and Contributors
+
+Bonsai Python Codebase Development Team
+
+Project code and analysis developed by Roelof Jager as part of a Master End Project.
+
+## Further Reading
+
+* Bonsai framework: https://bonsai-rx.org/
+* Open Ephys: https://open-ephys.org/
+* HDF5 and h5py: https://www.h5py.org/
+* Python pathlib documentation: https://docs.python.org/3/library/pathlib.html
+* Python environment variables with `os.getenv`: https://docs.python.org/3/library/os.html
+
+## License
+
+No license has been specified yet. Add a license file before public reuse if this repository is intended to be openly distributed.
+
+## Last Updated
+
+June 2026
