@@ -18,6 +18,15 @@ arduino/
 bonsai/
 network_storage/
 
+# Raw and processed data files
+*.h5
+*.hdf5
+*.dat
+*.npy
+*.npz
+*.csv
+*.xlsx
+*.xls
 # ========== IDE & EDITOR ==========
 .vscode/
 .idea/
@@ -56,6 +65,7 @@ venv/
 ENV/
 env/
 .venv
+.venv/
 
 # ========== JUPYTER & NOTEBOOKS ==========
 .ipynb_checkpoints
