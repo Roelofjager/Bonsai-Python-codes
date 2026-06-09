@@ -31,7 +31,7 @@ The corrected offline decoder output is the best estimate of what the online
 neural-processing algorithm would have produced if the buffers had been
 reconstructed correctly at recording time.
 """
-
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -42,21 +42,57 @@ import matplotlib.pyplot as plt
 # ============================================================
 # USER SETTINGS
 # ============================================================
+LA_RESULTS_PATH = Path(
+    os.getenv(
+        "LA_RESULTS_PATH",
+        "./data/la_results"
+    )
+)
+
+RUNTIME_TABLE_DIR = Path(
+    os.getenv(
+        "RUNTIME_TABLE_DIR",
+        LA_RESULTS_PATH / "runtime_tables"
+    )
+)
+
+RECORDING_BASENAME = os.getenv(
+    "OFFLINE_REPLAY_RECORDING_BASENAME",
+    "example_recording"
+)
 
 RUNTIME_CSV = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260512_N1_BMI_Block1V2_runtime_table.csv"
+    os.getenv(
+        "OFFLINE_REPLAY_RUNTIME_CSV",
+        RUNTIME_TABLE_DIR / f"{RECORDING_BASENAME}_runtime_table.csv"
+    )
 )
+
 MOTOR_CSV = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260512_N1_BMI_Block1V2_motor_table.csv"
+    os.getenv(
+        "OFFLINE_REPLAY_MOTOR_CSV",
+        RUNTIME_TABLE_DIR / f"{RECORDING_BASENAME}_motor_table.csv"
+    )
 )
+
 H5_PATH = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260512_N1_BMI_Block1V2.h5"
+    os.getenv(
+        "OFFLINE_REPLAY_H5_PATH",
+        LA_RESULTS_PATH / f"{RECORDING_BASENAME}.h5"
+    )
 )
 
 OUTPUT_DIR = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\OfflineReplay_outputs"
+    os.getenv(
+        "OFFLINE_REPLAY_OUTPUT_DIR",
+        RUNTIME_TABLE_DIR / "offline_replay_outputs"
+    )
 )
-FIGURE_BASENAME = "figure_3_offline_replayed_neural_to_action"
+
+FIGURE_BASENAME = os.getenv(
+    "OFFLINE_REPLAY_FIGURE_BASENAME",
+    "figure_3_offline_replayed_neural_to_action"
+)
 
 SAVE_DPI = 600
 SHOW_FIGURE = True

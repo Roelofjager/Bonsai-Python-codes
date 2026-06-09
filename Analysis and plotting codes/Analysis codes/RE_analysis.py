@@ -4,7 +4,7 @@ import h5py
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-
+from pathlib import Path
 
 def read_str_dataset(ds):
     arr = ds[()]
@@ -955,14 +955,16 @@ def main(h5_path):
     for name in sorted(os.listdir(outdir)):
         print(" -", name)
 
-
 if __name__ == "__main__":
-    DEFAULT_H5 = r"C:\Users\rjager\Documents\MEP\Data\RE_Analysis\recording_data_260408_RE_N2.h5"
+    DEFAULT_H5 = (
+        Path(os.getenv("MEP_DATA_PATH", "./data/mep_analysis"))
+        / os.getenv("DEFAULT_H5_FILE", "example_recording.h5")
+    )
 
     if len(sys.argv) >= 2:
         h5_path = sys.argv[1]
     else:
-        h5_path = DEFAULT_H5
+        h5_path = str(DEFAULT_H5)
         print(f"[INFO] No path argument provided, using default: {h5_path}")
 
     main(h5_path)

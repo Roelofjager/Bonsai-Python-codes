@@ -23,7 +23,7 @@ Interpretation:
 This figure is intended as a reference comparison, not as the main four-recording
 closed-loop BMI performance figure.
 """
-
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -36,13 +36,24 @@ from matplotlib.patches import Patch
 # ============================================================
 
 TABLE_DIR = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\bmi_random_baseline_tables"
+    os.getenv(
+        "BMI_RANDOM_BASELINE_TABLE_DIR",
+        "./data/bmi_random_baseline_tables"
+    )
 )
 
-OUTPUT_DIR = TABLE_DIR / "figures"
+OUTPUT_DIR = Path(
+    os.getenv(
+        "BMI_RANDOM_BASELINE_REFERENCE_OUTPUT_DIR",
+        TABLE_DIR / "figures"
+    )
+)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-FIGURE_BASENAME = "figure_bmi_random_baseline_reference_comparison"
+FIGURE_BASENAME = os.getenv(
+    "BMI_RANDOM_BASELINE_REFERENCE_FIGURE_BASENAME",
+    "figure_bmi_random_baseline_reference_comparison"
+)
 
 SAVE_DPI = 700
 

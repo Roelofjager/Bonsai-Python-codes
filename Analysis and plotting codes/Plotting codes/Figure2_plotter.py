@@ -15,7 +15,7 @@ The figure validates:
 The figure is saved as PNG and PDF.
 A compact analysis summary is printed and saved as CSV.
 """
-
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -27,12 +27,50 @@ from matplotlib.patches import Patch
 # USER SETTINGS
 # ============================================================
 
-RUNTIME_CSV = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260512_N1_BMI_Block1V2_runtime_table.csv")
-MOTOR_CSV = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260512_N1_BMI_Block1V2_motor_table.csv")
-TRIAL_CSV = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260512_N1_BMI_Block1V2_trial_table.csv")
+RUNTIME_TABLE_DIR = Path(
+    os.getenv(
+        "RUNTIME_TABLE_DIR",
+        "./data/runtime_tables"
+    )
+)
 
-OUTPUT_DIR = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\Figure2_output")
-FIGURE_BASENAME = "figure_2_trial_state_and_motor_consistency"
+RECORDING_BASENAME = os.getenv(
+    "TRIAL_EXECUTION_RECORDING_BASENAME",
+    "example_recording"
+)
+
+RUNTIME_CSV = Path(
+    os.getenv(
+        "TRIAL_EXECUTION_RUNTIME_CSV",
+        RUNTIME_TABLE_DIR / f"{RECORDING_BASENAME}_runtime_table.csv"
+    )
+)
+
+MOTOR_CSV = Path(
+    os.getenv(
+        "TRIAL_EXECUTION_MOTOR_CSV",
+        RUNTIME_TABLE_DIR / f"{RECORDING_BASENAME}_motor_table.csv"
+    )
+)
+
+TRIAL_CSV = Path(
+    os.getenv(
+        "TRIAL_EXECUTION_TRIAL_CSV",
+        RUNTIME_TABLE_DIR / f"{RECORDING_BASENAME}_trial_table.csv"
+    )
+)
+
+OUTPUT_DIR = Path(
+    os.getenv(
+        "TRIAL_EXECUTION_OUTPUT_DIR",
+        RUNTIME_TABLE_DIR / "figure_2_output"
+    )
+)
+
+FIGURE_BASENAME = os.getenv(
+    "TRIAL_EXECUTION_FIGURE_BASENAME",
+    "figure_2_trial_state_and_motor_consistency"
+)
 
 # Set this to the travel range used in the recording.
 # BMI live acquisition script: often ±15

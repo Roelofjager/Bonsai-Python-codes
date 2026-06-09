@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import json
 import numpy as np
@@ -7,14 +8,31 @@ from scipy.signal import iirnotch, filtfilt
 # ============================================================
 # USER SETTINGS
 # ============================================================
+OPEN_EPHYS_RECORDING_DIR = Path(
+    os.getenv(
+        "OPEN_EPHYS_RECORDING_DIR",
+        "./data/open_ephys/example_recording"
+    )
+)
 
-folder = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Data\Record Node 101\experiment1\recording1\continuous\Acquisition_Board-100.acquisition_board")
-oebin_path = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Data\Record Node 101\experiment1\recording1\structure.oebin")
+folder = Path(
+    os.getenv(
+        "OPEN_EPHYS_CONTINUOUS_DIR",
+        OPEN_EPHYS_RECORDING_DIR / "continuous" / "Acquisition_Board-100.acquisition_board"
+    )
+)
+
+oebin_path = Path(
+    os.getenv(
+        "OPEN_EPHYS_OEBIN_PATH",
+        OPEN_EPHYS_RECORDING_DIR / "structure.oebin"
+    )
+)
 
 start_time_s = 0.0
 duration_s = 5.0
 
-ephys_channels_to_plot = [25]     # zero-based within ephys channels
+ephys_channels_to_plot = [25]     # one-based ephys channel numbers for display
 adc_channels_to_plot = []        # set to [] if you do not want ADC plots
 
 downsample = 10

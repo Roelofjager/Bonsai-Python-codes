@@ -10,14 +10,18 @@ Run this before making figures.
 from pathlib import Path
 import pandas as pd
 import numpy as np
+import os
 
 
 # ============================================================
 # USER SETTINGS
 # ============================================================
-
-TABLE_DIR = Path(r"C:\Users\rjager\Documents\MEP\Data\RE_Analysis\analysis_tables")
-
+TABLE_DIR = Path(
+    os.getenv(
+        "RE_ANALYSIS_TABLE_DIR",
+        "./data/re_analysis/analysis_tables"
+    )
+)
 
 # ============================================================
 # HELPERS

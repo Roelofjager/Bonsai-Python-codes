@@ -20,7 +20,7 @@ Important interpretation:
 This figure validates online threshold-based spike-event detection and feature
 extraction. It does not claim spike sorting or single-unit isolation.
 """
-
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -32,12 +32,57 @@ import matplotlib.pyplot as plt
 # USER SETTINGS
 # ============================================================
 
-RUNTIME_CSV =    Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260521_Chronic_B1_Block3_runtime_table.csv")
-MOTOR_CSV =     Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260521_Chronic_B1_Block3_motor_table.csv")
-H5_PATH =       Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260521_Chronic_B1_Block3.h5")
+LA_RESULTS_PATH = Path(
+    os.getenv(
+        "LA_RESULTS_PATH",
+        "./data/la_results"
+    )
+)
 
-OUTPUT_DIR = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\Figure3_outputs")
-FIGURE_BASENAME = "figure_3_online_neural_processing_validation_Chronic"
+RUNTIME_TABLE_DIR = Path(
+    os.getenv(
+        "RUNTIME_TABLE_DIR",
+        LA_RESULTS_PATH / "runtime_tables"
+    )
+)
+
+RECORDING_BASENAME = os.getenv(
+    "NEURAL_PROCESSING_RECORDING_BASENAME",
+    "example_recording"
+)
+
+RUNTIME_CSV = Path(
+    os.getenv(
+        "NEURAL_PROCESSING_RUNTIME_CSV",
+        RUNTIME_TABLE_DIR / f"{RECORDING_BASENAME}_runtime_table.csv"
+    )
+)
+
+MOTOR_CSV = Path(
+    os.getenv(
+        "NEURAL_PROCESSING_MOTOR_CSV",
+        RUNTIME_TABLE_DIR / f"{RECORDING_BASENAME}_motor_table.csv"
+    )
+)
+
+H5_PATH = Path(
+    os.getenv(
+        "NEURAL_PROCESSING_H5_PATH",
+        LA_RESULTS_PATH / f"{RECORDING_BASENAME}.h5"
+    )
+)
+
+OUTPUT_DIR = Path(
+    os.getenv(
+        "NEURAL_PROCESSING_OUTPUT_DIR",
+        RUNTIME_TABLE_DIR / "figure_3_outputs"
+    )
+)
+
+FIGURE_BASENAME = os.getenv(
+    "NEURAL_PROCESSING_FIGURE_BASENAME",
+    "figure_3_online_neural_processing_validation"
+)
 
 SAVE_DPI = 700
 

@@ -47,6 +47,7 @@ Before running, check DATA_DIR and OUTPUT_DIR below.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -60,10 +61,24 @@ import pandas as pd
 # USER SETTINGS
 # ============================================================
 
-DATA_DIR = Path(r"C:\Users\rjager\Documents\MEP\Data\RE_Analysis")
-OUTPUT_DIR = DATA_DIR / "analysis_tables"
+DATA_DIR = Path(
+    os.getenv(
+        "RE_ANALYSIS_DATA_DIR",
+        "./data/re_analysis"
+    )
+)
 
-FILE_PATTERN = "recording_data_*_RE_N*.h5"
+OUTPUT_DIR = Path(
+    os.getenv(
+        "RE_ANALYSIS_TABLE_DIR",
+        DATA_DIR / "analysis_tables"
+    )
+)
+
+FILE_PATTERN = os.getenv(
+    "RE_ANALYSIS_FILE_PATTERN",
+    "recording_data_*_RE_N*.h5"
+)
 
 # Position target in the behavioural task. The script also reads active_target
 # from the trial table when available. This value is used as fallback.

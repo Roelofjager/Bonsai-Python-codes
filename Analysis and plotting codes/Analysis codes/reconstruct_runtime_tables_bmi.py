@@ -21,6 +21,7 @@ Important:
   the separate censored random-baseline analysis script.
 """
 
+import os
 from pathlib import Path
 import h5py
 import numpy as np
@@ -31,14 +32,19 @@ import pandas as pd
 # USER SETTINGS
 # ============================================================
 
-FILE_PATH = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_BMIControl_V2.h5"
-)
+DATA_DIR = Path(os.getenv("LA_RESULTS_PATH", "./data/la_results"))
+
+FILE_PATH = DATA_DIR / os.getenv("BMI_PERFORMANCE_H5_FILE", "example_recording.h5")
 
 PROCESS_ALL_H5_IN_FOLDER = False
-INPUT_DIR = FILE_PATH.parent
+INPUT_DIR = Path(os.getenv("BMI_PERFORMANCE_INPUT_DIR", DATA_DIR))
 
-OUTPUT_DIR = FILE_PATH.parent / "bmi_performance_tables"
+OUTPUT_DIR = Path(
+    os.getenv(
+        "BMI_PERFORMANCE_OUTPUT_DIR",
+        DATA_DIR / "bmi_performance_tables"
+    )
+)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 SAVE_OUTPUTS = True

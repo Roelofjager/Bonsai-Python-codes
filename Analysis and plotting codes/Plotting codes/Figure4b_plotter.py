@@ -14,7 +14,7 @@ Important interpretation:
 This figure validates temporal alignment and temporal stability/change over the
 recording. It does not prove causal movement encoding and does not use sorted spikes.
 """
-
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -25,14 +25,50 @@ import matplotlib.pyplot as plt
 # ============================================================
 # USER SETTINGS
 # ============================================================
+LA_RESULTS_PATH = Path(
+    os.getenv(
+        "LA_RESULTS_PATH",
+        "./data/la_results"
+    )
+)
 
-MOTOR_CSV = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260521_Chronic_B1_Block2_motor_table.csv")
-H5_PATH = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260521_Chronic_B1_Block2.h5")
+RUNTIME_TABLE_DIR = Path(
+    os.getenv(
+        "RUNTIME_TABLE_DIR",
+        LA_RESULTS_PATH / "runtime_tables"
+    )
+)
 
+RECORDING_BASENAME = os.getenv(
+    "MOVEMENT_PSTH_EARLY_LATE_RECORDING_BASENAME",
+    "example_recording"
+)
 
-OUTPUT_DIR = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\Figure4b_outputs")
-FIGURE_BASENAME = "figure_4_alternative_early_late_kde"
+MOTOR_CSV = Path(
+    os.getenv(
+        "MOVEMENT_PSTH_EARLY_LATE_MOTOR_CSV",
+        RUNTIME_TABLE_DIR / f"{RECORDING_BASENAME}_motor_table.csv"
+    )
+)
 
+H5_PATH = Path(
+    os.getenv(
+        "MOVEMENT_PSTH_EARLY_LATE_H5_PATH",
+        LA_RESULTS_PATH / f"{RECORDING_BASENAME}.h5"
+    )
+)
+
+OUTPUT_DIR = Path(
+    os.getenv(
+        "MOVEMENT_PSTH_EARLY_LATE_OUTPUT_DIR",
+        RUNTIME_TABLE_DIR / "figure_4b_outputs"
+    )
+)
+
+FIGURE_BASENAME = os.getenv(
+    "MOVEMENT_PSTH_EARLY_LATE_FIGURE_BASENAME",
+    "figure_4_alternative_early_late_kde"
+)
 SAVE_DPI = 600
 
 # Alignment window

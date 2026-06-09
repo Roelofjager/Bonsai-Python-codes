@@ -18,7 +18,7 @@ Interpretation
 These are threshold-crossing events from the online detector, not spike-sorted units.
 Buffer-start markers show the start of each saved raw neural buffer.
 """
-
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -31,14 +31,43 @@ import matplotlib.pyplot as plt
 # USER SETTINGS
 # ============================================================
 
+LA_RESULTS_PATH = Path(
+    os.getenv(
+        "LA_RESULTS_PATH",
+        "./data/la_results"
+    )
+)
+
+RUNTIME_TABLE_DIR = Path(
+    os.getenv(
+        "RUNTIME_TABLE_DIR",
+        LA_RESULTS_PATH / "runtime_tables"
+    )
+)
+
+RECORDING_BASENAME = os.getenv(
+    "WAVEFORM_INSPECTION_RECORDING_BASENAME",
+    "example_recording"
+)
+
 H5_PATH = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260512_N1_BMI_Block1V2.h5"
+    os.getenv(
+        "WAVEFORM_INSPECTION_H5_PATH",
+        LA_RESULTS_PATH / f"{RECORDING_BASENAME}.h5"
+    )
 )
 
 OUTPUT_DIR = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\Waveform_inspection"
+    os.getenv(
+        "WAVEFORM_INSPECTION_OUTPUT_DIR",
+        RUNTIME_TABLE_DIR / "waveform_inspection"
+    )
 )
-OUTPUT_BASENAME = "waveform_inspection_buffer_starts"
+
+OUTPUT_BASENAME = os.getenv(
+    "WAVEFORM_INSPECTION_OUTPUT_BASENAME",
+    "waveform_inspection_buffer_starts"
+)
 
 SAVE_FIGURE = True
 SHOW_FIGURE = True

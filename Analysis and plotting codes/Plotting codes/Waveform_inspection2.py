@@ -17,7 +17,7 @@ This script can plot one selected time window and lets you turn on/off:
 
 The figure keeps axes, but avoids looking like a full analysis plot.
 """
-
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -30,15 +30,43 @@ from matplotlib.patches import Patch
 # USER SETTINGS
 # ============================================================
 
+LA_RESULTS_PATH = Path(
+    os.getenv(
+        "LA_RESULTS_PATH",
+        "./data/la_results"
+    )
+)
+
+RUNTIME_TABLE_DIR = Path(
+    os.getenv(
+        "RUNTIME_TABLE_DIR",
+        LA_RESULTS_PATH / "runtime_tables"
+    )
+)
+
+RECORDING_BASENAME = os.getenv(
+    "SPIKE_TRAIN_RECORDING_BASENAME",
+    "example_recording"
+)
+
 H5_PATH = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260521_Chronic_B1_Block2.h5"
+    os.getenv(
+        "SPIKE_TRAIN_H5_PATH",
+        LA_RESULTS_PATH / f"{RECORDING_BASENAME}.h5"
+    )
 )
 
 OUTPUT_DIR = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\Spike_train_figure_parts"
+    os.getenv(
+        "SPIKE_TRAIN_OUTPUT_DIR",
+        RUNTIME_TABLE_DIR / "spike_train_figure_parts"
+    )
 )
 
-OUTPUT_BASENAME = "spike_train_figure_part"
+OUTPUT_BASENAME = os.getenv(
+    "SPIKE_TRAIN_OUTPUT_BASENAME",
+    "spike_train_figure_part"
+)
 
 SAVE_FIGURE = True
 SHOW_FIGURE = True

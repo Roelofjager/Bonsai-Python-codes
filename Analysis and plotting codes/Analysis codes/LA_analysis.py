@@ -4,7 +4,7 @@ import h5py
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-
+from pathlib import Path
 
 # ============================================================
 # LA / BMI HDF5 ANALYSIS SCRIPT
@@ -1161,12 +1161,16 @@ def main(h5_path):
 
 
 if __name__ == "__main__":
-    DEFAULT_H5 = r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_BMIControl_V2.h5"
+    DEFAULT_H5 = (
+        Path(os.getenv("NETWORK_STORAGE_PATH", "./data/network_storage"))
+        / "la_results"
+        / os.getenv("DEFAULT_H5_FILE", "example_recording.h5")
+    )
 
     if len(sys.argv) >= 2:
         h5_path = sys.argv[1]
     else:
-        h5_path = DEFAULT_H5
+        h5_path = str(DEFAULT_H5)
         print(f"[INFO] No path argument provided, using default: {h5_path}")
 
     main(h5_path)

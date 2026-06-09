@@ -9,7 +9,9 @@ from pathlib import Path
 # --- USER SETTINGS ---
 # ============================================================
 
-FILE_PATH = Path(os.getenv("BONSAI_RECORDINGS_PATH", "./data/recordings")) / f"recording_data_{os.getenv('RECORDING_SPEC', 'example_recording')}.h5"
+BASE_PATH = Path(os.getenv("BONSAI_RECORDINGS_PATH", "./data/recordings"))
+RECORDING_SPEC = os.getenv("RECORDING_SPEC", "example_recording")
+FILE_PATH = BASE_PATH / f"recording_data_{RECORDING_SPEC}.h5"
 
 SAMPLE_RATE = 20000.0  # Hz
 

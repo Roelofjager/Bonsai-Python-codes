@@ -26,6 +26,7 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
+import os
 
 
 # ============================================================
@@ -33,13 +34,24 @@ from matplotlib.patches import Patch
 # ============================================================
 
 TABLE_DIR = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\bmi_stability_analysis"
+    os.getenv(
+        "BMI_STABILITY_TABLE_DIR",
+        "./data/bmi_stability_analysis"
+    )
 )
 
-OUTPUT_DIR = TABLE_DIR / "figures"
+OUTPUT_DIR = Path(
+    os.getenv(
+        "BMI_STABILITY_FIGURE_OUTPUT_DIR",
+        TABLE_DIR / "figures"
+    )
+)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-FIGURE_BASENAME = "figure_bmi_stability_summary_real_time"
+FIGURE_BASENAME = os.getenv(
+    "BMI_STABILITY_FIGURE_BASENAME",
+    "figure_bmi_stability_summary_real_time"
+)
 
 SAVE_DPI = 700
 

@@ -24,7 +24,7 @@ Input tables per recording:
 - *_bmi_decoder_conversion_table.csv
 - *_bmi_performance_summary.csv
 """
-
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -37,13 +37,24 @@ from scipy.stats import binomtest
 # ============================================================
 
 TABLE_DIR = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\bmi_performance_tables"
+    os.getenv(
+        "BMI_PERFORMANCE_TABLE_DIR",
+        "./data/bmi_performance_tables"
+    )
 )
 
-OUTPUT_DIR = TABLE_DIR / "figures"
+OUTPUT_DIR = Path(
+    os.getenv(
+        "BMI_PERFORMANCE_FIGURE_OUTPUT_DIR",
+        TABLE_DIR / "figures"
+    )
+)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-FIGURE_BASENAME = "figure_bmi_closed_loop_performance_across_recordings"
+FIGURE_BASENAME = os.getenv(
+    "BMI_PERFORMANCE_FIGURE_BASENAME",
+    "figure_bmi_closed_loop_performance_across_recordings"
+)
 
 SAVE_DPI = 700
 TASK_GOAL_POS = 0
@@ -62,25 +73,25 @@ RECORDINGS = [
     {
         "stem": "recording_data_260512_N1_BMI_Block1V2",
         "animal": "N1",
-        "animal_label": "N1 male",
+        "animal_label": "N1",
         "recording_label": "N1 Block 1",
     },
     {
         "stem": "recording_data_26056_N1_Block001",
         "animal": "N1",
-        "animal_label": "N1 male",
+        "animal_label": "N1",
         "recording_label": "N1 Block 2",
     },
     {
         "stem": "recording_data_260515_N2_BLOCK001",
         "animal": "N2",
-        "animal_label": "N2 female",
+        "animal_label": "N2",
         "recording_label": "N2 Block 1",
     },
     {
         "stem": "recording_data_260515_N2_BLOCK002",
         "animal": "N2",
-        "animal_label": "N2 female",
+        "animal_label": "N2",
         "recording_label": "N2 Block 2",
     },
 ]

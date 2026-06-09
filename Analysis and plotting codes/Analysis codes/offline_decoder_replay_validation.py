@@ -1,27 +1,32 @@
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
 import h5py
 
-
 # ============================================================
 # USER SETTINGS
 # ============================================================
+DATA_DIR = Path(os.getenv("LA_RESULTS_PATH", "./data/la_results"))
+RUNTIME_TABLE_DIR = Path(os.getenv("RUNTIME_TABLE_DIR", DATA_DIR / "runtime_tables"))
 
-H5_PATH = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260521_Chronic_B1_Block3.h5"
-)
+RECORDING_FILE = os.getenv("REPLAY_H5_FILE", "example_recording.h5")
+RUNTIME_CSV_FILE = os.getenv("REPLAY_RUNTIME_CSV", "example_runtime_table.csv")
 
-RUNTIME_CSV = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260521_Chronic_B1_Block3_runtime_table.csv"
-)
+H5_PATH = DATA_DIR / RECORDING_FILE
+RUNTIME_CSV = RUNTIME_TABLE_DIR / RUNTIME_CSV_FILE
 
 OUTPUT_DIR = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\offline_decoder_replay"
+    os.getenv(
+        "OFFLINE_REPLAY_OUTPUT_DIR",
+        RUNTIME_TABLE_DIR / "offline_decoder_replay"
+    )
 )
 
-OUTPUT_BASENAME = "offline_decoder_replay_Chronic_B1_Block3"
-
+OUTPUT_BASENAME = os.getenv(
+    "OFFLINE_REPLAY_OUTPUT_BASENAME",
+    "offline_decoder_replay_example_recording"
+)
 
 # ============================================================
 # DECODER SETTINGS FROM RECORDING SCRIPT

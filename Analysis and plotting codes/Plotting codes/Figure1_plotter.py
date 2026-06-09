@@ -29,18 +29,57 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
+import os
 
 
 # ============================================================
 # USER SETTINGS
 # ============================================================
 
-RUNTIME_CSV = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260512_N1_BMI_Block1V2_runtime_table.csv")
-MOTOR_CSV = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260512_N1_BMI_Block1V2_motor_table.csv")
-TRIAL_CSV = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260512_N1_BMI_Block1V2_trial_table.csv")
+RUNTIME_TABLE_DIR = Path(
+    os.getenv(
+        "RUNTIME_TABLE_DIR",
+        "./data/runtime_tables"
+    )
+)
 
-OUTPUT_DIR = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\Figure1_output")
-FIGURE_BASENAME = "figure_1_synchronized_runtime_overview"
+RECORDING_BASENAME = os.getenv(
+    "RUNTIME_OVERVIEW_RECORDING_BASENAME",
+    "example_recording"
+)
+
+RUNTIME_CSV = Path(
+    os.getenv(
+        "RUNTIME_OVERVIEW_RUNTIME_CSV",
+        RUNTIME_TABLE_DIR / f"{RECORDING_BASENAME}_runtime_table.csv"
+    )
+)
+
+MOTOR_CSV = Path(
+    os.getenv(
+        "RUNTIME_OVERVIEW_MOTOR_CSV",
+        RUNTIME_TABLE_DIR / f"{RECORDING_BASENAME}_motor_table.csv"
+    )
+)
+
+TRIAL_CSV = Path(
+    os.getenv(
+        "RUNTIME_OVERVIEW_TRIAL_CSV",
+        RUNTIME_TABLE_DIR / f"{RECORDING_BASENAME}_trial_table.csv"
+    )
+)
+
+OUTPUT_DIR = Path(
+    os.getenv(
+        "RUNTIME_OVERVIEW_OUTPUT_DIR",
+        RUNTIME_TABLE_DIR / "figure_1_output"
+    )
+)
+
+FIGURE_BASENAME = os.getenv(
+    "RUNTIME_OVERVIEW_FIGURE_BASENAME",
+    "figure_1_synchronized_runtime_overview"
+)
 
 # Choose one:
 # "full"               -> plot the full session

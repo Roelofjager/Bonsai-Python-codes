@@ -3,9 +3,10 @@ import time
 import h5py
 import numpy as np
 from datetime import datetime
+from pathlib import Path
 
-BASE_PATH = r"\\freenasc\WhiskerStore\Users\Roelof\camera_frame_logger_test.h5"
-FILE_NAME = "camera_frame_logger_test.h5"
+BASE_PATH = Path(os.getenv("BONSAI_RECORDINGS_PATH", "./data/recordings"))
+FILE_NAME = os.getenv("CAMERA_LOG_FILE_NAME", "camera_frame_logger_test.h5")
 
 camera_frame_log = []
 
@@ -31,11 +32,11 @@ def finalize():
     print("[FINALIZE] Saving camera frame log")
 
     os.makedirs(BASE_PATH, exist_ok=True)
-    fp = os.path.join(BASE_PATH, FILE_NAME)
+    fp = BASE_PATH / FILE_NAME
 
     dt_str = h5py.string_dtype("utf-8")
 
-    with h5py.File(fp, "w") as h5:
+    with h5py.File(str(fp), "w") as h5:
         meta = h5.create_group("meta")
         meta.attrs["created_at"] = datetime.now().isoformat(timespec="milliseconds")
         meta.attrs["description"] = "Camera frame timestamp logging test"

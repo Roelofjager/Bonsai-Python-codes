@@ -4,13 +4,19 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from pathlib import Path
 from scipy.stats import gaussian_kde
+import os
 
 
 # ============================================================
 # USER SETTINGS
 # ============================================================
 
-FILE_PATH = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_BMIControl_V2.h5")
+DATA_DIR = Path(os.getenv("LA_RESULTS_PATH", "./data/la_results"))
+
+FILE_PATH = DATA_DIR / os.getenv(
+    "RANDOM_TIME_TO_HOME_H5_FILE",
+    "example_recording.h5"
+)
 
 N_SIM_PER_START_POSITION = 1000
 RANDOM_SEED = 42
@@ -25,7 +31,12 @@ P_STAY = 0.5
 P_RIGHT = 0.25
 
 SAVE_OUTPUTS = True
-OUTPUT_DIR = FILE_PATH.parent / "random_time_to_home_analysis"
+OUTPUT_DIR = Path(
+    os.getenv(
+        "RANDOM_TIME_TO_HOME_OUTPUT_DIR",
+        DATA_DIR / "random_time_to_home_analysis"
+    )
+)
 
 assert np.isclose(P_LEFT + P_STAY + P_RIGHT, 1.0), "Probabilities must sum to 1."
 
@@ -518,7 +529,7 @@ def main():
         movement_step_duration_s=MOVEMENT_STEP_DURATION_S,
     )
 
-    if SIM_PROB_MODE == "empirical" and empirical_probs["n_observations"] > 0:
+    if SIM_PROB_MODE == "empirical" and empirical_probs["n_total"] > 0:
         p_left = empirical_probs["p_left"]
         p_stay = empirical_probs["p_stay"]
         p_right = empirical_probs["p_right"]

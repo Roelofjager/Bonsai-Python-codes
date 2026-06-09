@@ -1,10 +1,15 @@
+import os
+from pathlib import Path
+
 import h5py
 import numpy as np
 import matplotlib.pyplot as plt
 
-FILE = r"\\freenasc\WhiskerStore\Users\Roelof\camera_frame_logger_test.h5"
+BASE_PATH = Path(os.getenv("BONSAI_RECORDINGS_PATH", "./data/recordings"))
+FILE_NAME = os.getenv("CAMERA_LOG_FILE_NAME", "camera_frame_logger_test.h5")
+FILE = BASE_PATH / FILE_NAME
 
-with h5py.File(FILE, "r") as h5:
+with h5py.File(str(FILE), "r") as h5:
     print("\n=== HDF5 STRUCTURE ===")
     def print_tree(name, obj):
         print(name)

@@ -26,83 +26,69 @@ import numpy as np
 import pandas as pd
 from scipy.stats import wilcoxon
 from scipy.stats import binomtest
+import os
+
 
 
 # ============================================================
 # USER SETTINGS
 # ============================================================
+DATA_DIR = Path(os.getenv("NETWORK_STORAGE_PATH", "./data/network_storage")) / "la_results"
 
 RECORDINGS = [
     {
-        "file_path": Path(
-            r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260512_N1_BMI_Block1V2.h5"
-        ),
+        "file_path": DATA_DIR / "recording_data_260512_N1_BMI_Block1V2.h5",
         "animal": "N1",
-        "animal_label": "N1 male",
+        "animal_label": "N1",
         "recording_label": "N1 Block 1",
         "analysis_group": "main",
     },
     {
-        "file_path": Path(
-            r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_26056_N1_BLOCK001.h5"
-        ),
+        "file_path": DATA_DIR / "recording_data_26056_N1_BLOCK001.h5",
         "animal": "N1",
-        "animal_label": "N1 male",
+        "animal_label": "N1",
         "recording_label": "N1 Block 2",
         "analysis_group": "main",
     },
     {
-        "file_path": Path(
-            r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260515_N2_BLOCK001.h5"
-        ),
+        "file_path": DATA_DIR / "recording_data_260515_N2_BLOCK001.h5",
         "animal": "N2",
-        "animal_label": "N2 female",
+        "animal_label": "N2",
         "recording_label": "N2 Block 1",
         "analysis_group": "main",
     },
     {
-        "file_path": Path(
-            r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260515_N2_BLOCK002.h5"
-        ),
+        "file_path": DATA_DIR / "recording_data_260515_N2_BLOCK002.h5",
         "animal": "N2",
-        "animal_label": "N2 female",
+        "animal_label": "N2",
         "recording_label": "N2 Block 2",
         "analysis_group": "main",
     },
 
-    # Reference recording from the example images.
+    # Reference recording from example comparison.
     # These two HDF5 files are combined into one logical recording.
     {
         "file_path": [
-            Path(
-                r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_ChronicImplant_B1_Mouse_260519_Block1.h5"
-            ),
-            Path(
-                r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_ChronicImplant_B1_Mouse_260519_Block2.h5"
-            ),
+            DATA_DIR / "recording_data_reference_implant_block1.h5",
+            DATA_DIR / "recording_data_reference_implant_block2.h5",
         ],
-        "animal": "B1",
-        "animal_label": "B1 naive chronic implant",
-        "recording_label": "B1 Naive",
+        "animal": "reference_subject",
+        "animal_label": "reference subject",
+        "recording_label": "Reference Naive",
         "analysis_group": "reference",
     },
 
-    # Reference recording from the example images.
-    # This duplicates N1 Block 1, but with a separate label for comparison.
+    # Reference high-performance recording.
     {
-        "file_path": Path(
-            r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_BMIControl_V2.h5"
-        ),
+        "file_path": DATA_DIR / "recording_data_BMIControl_V2.h5",
         "animal": "N1",
-        "animal_label": "N1 male",
+        "animal_label": "N1",
         "recording_label": "N1 Best",
         "analysis_group": "reference",
     },
 ]
 
-BASE_OUTPUT_DIR = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\bmi_random_baseline_tables"
-)
+BASE_OUTPUT_DIR = Path(os.getenv("BMI_RANDOM_BASELINE_OUTPUT_DIR", "./outputs/bmi_random_baseline_tables"))
 
 N_SIM_PER_START_POSITION = 10000
 RANDOM_SEED = 42
@@ -330,8 +316,8 @@ def load_and_extract_recording(recording_meta):
     file_paths = as_path_list(recording_meta["file_path"])
 
     for fp in file_paths:
-        if not fp.exists:
-            pass
+        if not fp.exists():
+            raise FileNotFoundError(f"File not found: {fp}")
 
     settings = check_metadata_consistency(file_paths)
 

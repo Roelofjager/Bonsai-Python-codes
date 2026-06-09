@@ -1,3 +1,4 @@
+import os
 import h5py
 import numpy as np
 import pandas as pd
@@ -9,18 +10,17 @@ from datetime import datetime
 # USER SETTINGS
 # ============================================================
 
-DATA_DIR = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results")
-FILE_PATTERN = "*.h5"
+DATA_DIR = Path(os.getenv("NETWORK_STORAGE_PATH", "./data/network_storage")) / "la_results"
+FILE_PATTERN = os.getenv("SESSION_SUMMARY_FILE_PATTERN", "*.h5")
 
-OUTPUT_CSV = DATA_DIR / "session_summary.csv"
+OUTPUT_CSV = Path(os.getenv("SESSION_SUMMARY_OUTPUT_CSV", DATA_DIR / "session_summary.csv"))
 
-# Exclude chronic implant recordings from main thesis analysis
+# Exclude specific reference or pilot recordings from main thesis analysis
 EXCLUDE_IF_FILENAME_CONTAINS = [
     "Chronic",
     "chronic",
     "CHRONIC",
 ]
-
 
 # ============================================================
 # BASIC HELPERS

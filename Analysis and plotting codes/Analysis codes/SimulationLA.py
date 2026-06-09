@@ -3,13 +3,15 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from pathlib import Path
+import os
 
 
 # ============================================================
 # USER SETTINGS
 # ============================================================
+DATA_DIR = Path(os.getenv("LA_RESULTS_PATH", "./data/la_results"))
 
-FILE_PATH = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_BMIControl_V2.h5")
+FILE_PATH = DATA_DIR / os.getenv("RANDOM_BASELINE_H5_FILE", "example_recording.h5")
 
 N_SIM_PER_START_POSITION = 1000
 RANDOM_SEED = 42
@@ -19,7 +21,12 @@ RANDOM_SEED = 42
 MAX_RANDOM_STEPS = None
 
 SAVE_OUTPUTS = True
-OUTPUT_DIR = FILE_PATH.parent / "random_baseline_analysis"
+OUTPUT_DIR = Path(
+    os.getenv(
+        "RANDOM_BASELINE_OUTPUT_DIR",
+        DATA_DIR / "random_baseline_analysis"
+    )
+)
 
 
 # ============================================================

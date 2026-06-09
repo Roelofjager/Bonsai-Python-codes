@@ -24,7 +24,7 @@ Input tables:
 Output:
 - PNG and PDF figure
 """
-
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -35,10 +35,24 @@ import matplotlib.pyplot as plt
 # USER SETTINGS
 # ============================================================
 
-TABLE_DIR = Path(r"C:\Users\rjager\Documents\MEP\Data\RE_Analysis\analysis_tables")
-OUTPUT_DIR = TABLE_DIR / "figures"
+TABLE_DIR = Path(
+    os.getenv(
+        "RE_ANALYSIS_TABLE_DIR",
+        "./data/re_analysis/analysis_tables"
+    )
+)
 
-FIGURE_BASENAME = "figure_behaviour_learning_across_sessions"
+OUTPUT_DIR = Path(
+    os.getenv(
+        "RE_BEHAVIOUR_FIGURE_OUTPUT_DIR",
+        TABLE_DIR / "figures"
+    )
+)
+
+FIGURE_BASENAME = os.getenv(
+    "RE_BEHAVIOUR_FIGURE_BASENAME",
+    "figure_behaviour_learning_across_sessions"
+)
 
 SAVE_DPI = 700
 

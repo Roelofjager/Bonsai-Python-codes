@@ -22,7 +22,7 @@ This figure validates temporal alignment and possible movement-related changes
 in threshold-crossing activity. It does not prove causal neural control and does
 not claim spike sorting.
 """
-
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -34,20 +34,50 @@ import matplotlib.pyplot as plt
 # USER SETTINGS
 # ============================================================
 
+LA_RESULTS_PATH = Path(
+    os.getenv(
+        "LA_RESULTS_PATH",
+        "./data/la_results"
+    )
+)
+
+RUNTIME_TABLE_DIR = Path(
+    os.getenv(
+        "RUNTIME_TABLE_DIR",
+        LA_RESULTS_PATH / "runtime_tables"
+    )
+)
+
+RECORDING_BASENAME = os.getenv(
+    "MOVEMENT_PSTH_RECORDING_BASENAME",
+    "example_recording"
+)
+
 MOTOR_CSV = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260515_N2_BLOCK002_motor_table.csv"
+    os.getenv(
+        "MOVEMENT_PSTH_MOTOR_CSV",
+        RUNTIME_TABLE_DIR / f"{RECORDING_BASENAME}_motor_table.csv"
+    )
 )
 
 H5_PATH = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260515_N2_BLOCK002.h5"
+    os.getenv(
+        "MOVEMENT_PSTH_H5_PATH",
+        LA_RESULTS_PATH / f"{RECORDING_BASENAME}.h5"
+    )
 )
 
 OUTPUT_DIR = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\Figure4_outputs"
+    os.getenv(
+        "MOVEMENT_PSTH_OUTPUT_DIR",
+        RUNTIME_TABLE_DIR / "figure_4_outputs"
+    )
 )
 
-FIGURE_BASENAME = "figure_4_movement_aligned_psth_dominant_channel_offline_reconstructed"
-
+FIGURE_BASENAME = os.getenv(
+    "MOVEMENT_PSTH_FIGURE_BASENAME",
+    "figure_4_movement_aligned_psth_dominant_channel_offline_reconstructed"
+)
 SAVE_DPI = 700
 
 

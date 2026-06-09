@@ -1,20 +1,25 @@
+import os
 import h5py
 import numpy as np
 import pandas as pd
 from pathlib import Path
 from datetime import datetime
 
-
 # ============================================================
 # USER SETTINGS
 # ============================================================
 
-DATA_DIR = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results")
+DATA_DIR = Path(os.getenv("NETWORK_STORAGE_PATH", "./data/network_storage")) / "la_results"
 
-FILE_PATTERN = "*.h5"
+FILE_PATTERN = os.getenv("H5_INVENTORY_FILE_PATTERN", "*.h5")
 
 SAVE_CSV = True
-OUTPUT_CSV = DATA_DIR / "h5_latest_code_inventory.csv"
+OUTPUT_CSV = Path(
+    os.getenv(
+        "H5_INVENTORY_OUTPUT_CSV",
+        DATA_DIR / "h5_latest_code_inventory.csv"
+    )
+)
 
 
 # ============================================================

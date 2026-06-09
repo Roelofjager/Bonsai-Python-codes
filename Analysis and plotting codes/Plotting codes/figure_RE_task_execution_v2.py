@@ -25,7 +25,7 @@ Output:
 - PDF figure
 - CSV summary for the selected window
 """
-
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -37,14 +37,34 @@ import h5py
 # ============================================================
 # USER SETTINGS
 # ============================================================
+DATA_DIR = Path(
+    os.getenv(
+        "RE_ANALYSIS_DATA_DIR",
+        "./data/re_analysis"
+    )
+)
 
-TABLE_DIR = Path(r"C:\Users\rjager\Documents\MEP\Data\RE_Analysis\analysis_tables")
-OUTPUT_DIR = TABLE_DIR / "figures"
+TABLE_DIR = Path(
+    os.getenv(
+        "RE_ANALYSIS_TABLE_DIR",
+        DATA_DIR / "analysis_tables"
+    )
+)
 
-FIGURE_BASENAME = "figure_behaviour_task_execution_example_v3"
+OUTPUT_DIR = Path(
+    os.getenv(
+        "RE_TASK_EXECUTION_FIGURE_OUTPUT_DIR",
+        TABLE_DIR / "figures"
+    )
+)
 
-DATA_DIR = Path(r"C:\Users\rjager\Documents\MEP\Data\RE_Analysis")
+FIGURE_BASENAME = os.getenv(
+    "RE_TASK_EXECUTION_FIGURE_BASENAME",
+    "figure_behaviour_task_execution_example_v3"
+)
+
 POSITION_TOLERANCE = 0
+
 TTL_HIGH_THRESHOLD = 0.5
 TTL_DEBOUNCE_SAMPLES = 3
 
@@ -63,9 +83,9 @@ SAVE_DPI = 700
 # Use None for automatic selection.
 # ------------------------------------------------------------
 
-MANUAL_FILE_NAME = "recording_data_260408_RE_N1.h5"
-MANUAL_WINDOW_START_S = 1200
-MANUAL_WINDOW_DURATION_S = 500
+MANUAL_FILE_NAME = os.getenv("RE_TASK_EXECUTION_MANUAL_FILE_NAME", "example_recording.h5")
+MANUAL_WINDOW_START_S = int(os.getenv("RE_TASK_EXECUTION_MANUAL_WINDOW_START_S", 1200))
+MANUAL_WINDOW_DURATION_S = int(os.getenv("RE_TASK_EXECUTION_MANUAL_WINDOW_DURATION_S", 500))
 
 # If automatic selection is used, choose a session with TTL events if possible.
 PREFER_TTL_EXAMPLE = True

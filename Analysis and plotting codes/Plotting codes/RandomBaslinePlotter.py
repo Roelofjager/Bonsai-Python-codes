@@ -21,7 +21,7 @@ Interpretation:
 The main figure only includes the four selected BMI recordings.
 Reference recordings are excluded unless INCLUDE_REFERENCE_RECORDINGS = True.
 """
-
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -32,15 +32,25 @@ from matplotlib.patches import Patch
 # ============================================================
 # USER SETTINGS
 # ============================================================
-
 TABLE_DIR = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\bmi_random_baseline_tables"
+    os.getenv(
+        "BMI_RANDOM_BASELINE_TABLE_DIR",
+        "./data/bmi_random_baseline_tables"
+    )
 )
 
-OUTPUT_DIR = TABLE_DIR / "figures"
+OUTPUT_DIR = Path(
+    os.getenv(
+        "BMI_RANDOM_BASELINE_FIGURE_OUTPUT_DIR",
+        TABLE_DIR / "figures"
+    )
+)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-FIGURE_BASENAME = "figure_bmi_censored_random_baseline_across_recordings"
+FIGURE_BASENAME = os.getenv(
+    "BMI_RANDOM_BASELINE_FIGURE_BASENAME",
+    "figure_bmi_censored_random_baseline_across_recordings"
+)
 
 SAVE_DPI = 700
 

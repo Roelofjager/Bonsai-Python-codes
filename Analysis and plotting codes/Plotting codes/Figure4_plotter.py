@@ -16,7 +16,7 @@ This figure validates temporal alignment and possible movement-related changes
 in threshold-crossing activity. It does not prove causal neural control and does
 not claim spike sorting.
 """
-
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -28,14 +28,50 @@ import matplotlib.pyplot as plt
 # USER SETTINGS
 # ============================================================
 
-MOTOR_CSV = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260512_N1_BMI_Block1V2_motor_table.csv")
-H5_PATH = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260512_N1_BMI_Block1V2.h5")
+LA_RESULTS_PATH = Path(
+    os.getenv(
+        "LA_RESULTS_PATH",
+        "./data/la_results"
+    )
+)
 
-# MOTOR_CSV =     Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\recording_data_260521_Chronic_B1_Block2_motor_table.csv")
-# H5_PATH =       Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260521_Chronic_B1_Block2.h5")
+RUNTIME_TABLE_DIR = Path(
+    os.getenv(
+        "RUNTIME_TABLE_DIR",
+        LA_RESULTS_PATH / "runtime_tables"
+    )
+)
 
-OUTPUT_DIR = Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\runtime_tables\Figure4_outputs")
-FIGURE_BASENAME = "figure_4_movement_aligned_psth"
+RECORDING_BASENAME = os.getenv(
+    "MOVEMENT_PSTH_RECORDING_BASENAME",
+    "example_recording"
+)
+
+MOTOR_CSV = Path(
+    os.getenv(
+        "MOVEMENT_PSTH_MOTOR_CSV",
+        RUNTIME_TABLE_DIR / f"{RECORDING_BASENAME}_motor_table.csv"
+    )
+)
+
+H5_PATH = Path(
+    os.getenv(
+        "MOVEMENT_PSTH_H5_PATH",
+        LA_RESULTS_PATH / f"{RECORDING_BASENAME}.h5"
+    )
+)
+
+OUTPUT_DIR = Path(
+    os.getenv(
+        "MOVEMENT_PSTH_OUTPUT_DIR",
+        RUNTIME_TABLE_DIR / "figure_4_outputs"
+    )
+)
+
+FIGURE_BASENAME = os.getenv(
+    "MOVEMENT_PSTH_FIGURE_BASENAME",
+    "figure_4_movement_aligned_psth"
+)
 
 SAVE_DPI = 600
 

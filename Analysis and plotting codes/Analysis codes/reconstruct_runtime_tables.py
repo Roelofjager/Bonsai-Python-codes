@@ -3,18 +3,24 @@ import numpy as np
 import pandas as pd
 from pathlib import Path
 from datetime import datetime
+import os
 
 
 # ============================================================
 # USER SETTINGS
 # ============================================================
 
-FILE_PATH = Path(
-    r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260512_N1_BMI_Block1V2.h5"
-)
+DATA_DIR = Path(os.getenv("LA_RESULTS_PATH", "./data/la_results"))
 
-OUTPUT_DIR = FILE_PATH.parent / "runtime_tables"
-OUTPUT_DIR.mkdir(exist_ok=True)
+FILE_PATH = DATA_DIR / os.getenv("RUNTIME_TABLE_H5_FILE", "example_recording.h5")
+
+OUTPUT_DIR = Path(
+    os.getenv(
+        "RUNTIME_TABLE_OUTPUT_DIR",
+        DATA_DIR / "runtime_tables"
+    )
+)
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 SAVE_OUTPUTS = True
 

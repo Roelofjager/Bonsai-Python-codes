@@ -4,22 +4,32 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from pathlib import Path
 from scipy.stats import gaussian_kde
+import os
 
 
 # ============================================================
 # USER SETTINGS
 # ============================================================
 
-# FILE_PATHS = [
-#     Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_ChronicImplant_B1_Mouse_260519_Block1.h5"),
-#     Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_ChronicImplant_B1_Mouse_260519_Block2.h5"),
-# ]
+DATA_DIR = Path(os.getenv("LA_RESULTS_PATH", "./data/la_results"))
+
+FILE_NAMES = os.getenv(
+    "CENSORED_RANDOM_BASELINE_H5_FILES",
+    "example_recording.h5"
+).split(";")
 
 FILE_PATHS = [
-    Path(r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_BMIControl_V2.h5")
+    DATA_DIR / file_name.strip()
+    for file_name in FILE_NAMES
+    if file_name.strip()
 ]
 
-OUTPUT_DIR = FILE_PATHS[0].parent / "censored_random_baseline_analysis"
+OUTPUT_DIR = Path(
+    os.getenv(
+        "CENSORED_RANDOM_BASELINE_OUTPUT_DIR",
+        DATA_DIR / "censored_random_baseline_analysis"
+    )
+)
 
 N_SIM_PER_START_POSITION = 1000
 RANDOM_SEED = 42
