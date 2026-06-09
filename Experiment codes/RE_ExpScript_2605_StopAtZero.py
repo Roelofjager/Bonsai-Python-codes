@@ -9,15 +9,16 @@ from datetime import datetime
 import numpy as np
 import random
 import serial
+from pathlib import Path
 
 # =========================
 # USER SETTINGS
 # =========================
 
-PORT = "COM3"
+PORT = os.getenv("ARDUINO_PORT", "COM3")
 BAUD = 115200
 
-BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
+BASE_PATH = Path(os.getenv("BONSAI_RECORDINGS_PATH", "./data/recordings"))
 RECORDING_SPEC = "260526_RE_S1"  # used in file name; update for each new recording
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
 
