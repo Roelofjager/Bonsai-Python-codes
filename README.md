@@ -744,8 +744,6 @@ This repository is released under the MIT License. This means the code can be re
 * Bonsai framework: https://bonsai-rx.org/
 * Open Ephys: https://open-ephys.org/
 * HDF5 and h5py: https://www.h5py.org/
-* Python pathlib documentation: https://docs.python.org/3/library/pathlib.html
-* Python environment variables with `os.getenv`: https://docs.python.org/3/library/os.html
 
 
 ## Last Updated
