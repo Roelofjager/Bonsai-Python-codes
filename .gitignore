@@ -1,0 +1,81 @@
+# Bonsai Python Analysis Suite - Git Ignore Rules
+# ================================================
+# Prevents accidental commits of sensitive data and local configuration
+
+# ========== LOCAL CONFIGURATION ==========
+# Local config files should NOT be committed
+config.py
+.env
+.env.local
+.env.*.local
+
+# ========== LOCAL DATA ==========
+# Data directories should NOT be tracked (they're usually large)
+data/
+recordings/
+mep_analysis/
+arduino/
+bonsai/
+network_storage/
+
+# ========== IDE & EDITOR ==========
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# ========== PYTHON ==========
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# ========== VIRTUAL ENVIRONMENTS ==========
+venv/
+ENV/
+env/
+.venv
+
+# ========== JUPYTER & NOTEBOOKS ==========
+.ipynb_checkpoints
+*.ipynb_checkpoints
+
+# ========== TEMPORARY FILES ==========
+*.tmp
+*.log
+*.bak
+.*.swp
+
+# ========== OS SPECIFIC ==========
+# Windows
+Thumbs.db
+Desktop.ini
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Linux
+.directory
