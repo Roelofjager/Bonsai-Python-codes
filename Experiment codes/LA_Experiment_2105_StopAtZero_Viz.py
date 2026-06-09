@@ -2,12 +2,14 @@ import numpy as np
 import matplotlib.pyplot as plt
 import h5py
 from datetime import datetime
+import os
+from pathlib import Path
 
 # ============================================================
 # --- USER SETTINGS ---
 # ============================================================
 
-FILE_PATH = r"\\freenasc\WhiskerStore\Users\Roelof\Bonsai Code and Workflows\LA results\recording_data_260512_N1_BMI_Block1V2.h5"
+FILE_PATH = Path(os.getenv("BONSAI_RECORDINGS_PATH", "./data/recordings")) / f"recording_data_{os.getenv('RECORDING_SPEC', 'example_recording')}.h5"
 
 SAMPLE_RATE = 20000.0  # Hz
 
