@@ -3,8 +3,9 @@ import time
 import h5py
 import numpy as np
 from datetime import datetime
+from pathlib import Path
 
-BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
+BASE_PATH = Path(os.getenv("BONSAI_RECORDINGS_PATH", "./data/recordings"))
 FILE_NAME = "camera_frame_logger_test.h5"
 
 camera_frame_log = []
