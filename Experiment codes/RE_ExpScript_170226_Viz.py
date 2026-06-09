@@ -12,15 +12,16 @@ import numpy as np
 import h5py
 import matplotlib.pyplot as plt
 from datetime import datetime
+import os
+from pathlib import Path
 
 # ============================================================
 # USER SETTINGS
 # ============================================================
-
-BASE_PATH = r"C:\Users\rjager\Documents\Bonsai recordings\Results\Roelof"
-RECORDING_SPEC = "ROTARY_ENCODER_TRIALS_0704_FemaleMouse_TEST"  # used in file name; update for each new recording
+BASE_PATH = Path(os.getenv("BONSAI_RECORDINGS_PATH", "./data/recordings"))
+RECORDING_SPEC = os.getenv("RECORDING_SPEC", "example_recording")  # used in file name; update for each new recording
 FILE_NAME = f"recording_data_{RECORDING_SPEC}.h5"
-FILE_PATH = f"{BASE_PATH}\\{FILE_NAME}"
+FILE_PATH = BASE_PATH / FILE_NAME
 
 MAX_TRAVEL = 30
 TTL_SAMPLE_RATE = 20000.0  # Hz, must match Bonsai
