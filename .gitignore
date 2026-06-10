@@ -81,6 +81,7 @@ env/
 # Windows
 Thumbs.db
 Desktop.ini
+.vscode/c_cpp_properties.json
 
 # macOS
 .DS_Store
