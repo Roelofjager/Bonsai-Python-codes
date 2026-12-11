@@ -4,6 +4,18 @@ This repository contains Python, Arduino, analysis, and plotting code used for a
 
 The setup combines Bonsai, Python, Arduino, Open Ephys, a motorized lick-port stage, and HDF5-based data logging. The repository includes current experiment scripts, analysis scripts, figure-generation scripts, and setup documentation.
 
+## Start here
+
+The most important files, if you want to see how the system works:
+
+| File | What it does |
+|---|---|
+| [`Experiment codes/LA_Experiment_2105_StopAtZero.py`](Experiment%20codes/LA_Experiment_2105_StopAtZero.py) | The closed-loop BMI experiment as it ran in live sessions: reads neural buffers from Bonsai, detects spikes, estimates firing rates, runs the adaptive threshold decoder, drives the motor stage over serial, runs the stop-at-zero trials and logs every input to HDF5. |
+| [`Arduino codes/Experiment_Script/Experiment_Script.ino`](Arduino%20codes/Experiment_Script/Experiment_Script.ino) | Arduino firmware for the motorized stage and reward valve, including the serial handshake with Python. |
+| [`Analysis and plotting codes/Analysis codes/offline_decoder_replay_validation.py`](Analysis%20and%20plotting%20codes/Analysis%20codes/offline_decoder_replay_validation.py) | Replays the recorded neural data through the same processing offline to check that the online decoder behaved as intended. |
+
+The exact version used for the thesis is commit `5ce6ec1`. A cleaned-up, tested and reusable rewrite of this pipeline is in [realtime-bmi-pipeline](https://github.com/Roelofjager/realtime-bmi-pipeline).
+
 ## Scientific Overview
 
 The project implements synchronized multi-modal recording and control for behavioural and BMI experiments.
@@ -76,6 +88,8 @@ This folder contains the Arduino firmware used to control hardware components su
 * Position reporting back to the PC
 
 The Arduino communicates with Python through serial commands and status messages.
+
+The sketches use the [AccelStepper](https://www.airspayce.com/mikem/arduino/AccelStepper/) library (version 1.64). Install it in the Arduino IDE through *Sketch → Include Library → Manage Libraries* and search for "AccelStepper".
 
 ### Bonsai workflows
 
