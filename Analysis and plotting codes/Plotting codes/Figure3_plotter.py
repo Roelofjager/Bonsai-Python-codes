@@ -84,7 +84,7 @@ FIGURE_BASENAME = os.getenv(
     "figure_3_online_neural_processing_validation"
 )
 
-SAVE_DPI = 600
+SAVE_DPI = 700
 
 # Choose which channel to show in raw/differentiated panels.
 # These are channel indices in the saved 2-channel data, not hardware IDs.
@@ -681,16 +681,21 @@ def add_state_background_runtime(ax, runtime, start_s, end_s, alpha=0.18):
 # ANALYSIS METRICS
 # ============================================================
 
-def calculate_figure3_metrics(runtime, neural, example_start_s, example_end_s):
+def calculate_figure3_metrics(runtime, motor, neural, example_start_s, example_end_s):
     metrics = {}
 
     sample_rate = neural["sample_rate"]
     samples_per_buffer = neural["samples_per_buffer"]
     buffer_duration_s = samples_per_buffer / sample_rate
 
+    raw_time_s = np.asarray(neural["raw_time_s"], dtype=float)
+    raw_time_valid = raw_time_s[np.isfinite(raw_time_s)]
+
     metrics["sample_rate_hz"] = sample_rate
     metrics["samples_per_buffer"] = samples_per_buffer
     metrics["buffer_duration_s"] = buffer_duration_s
+    metrics["buffer_duration_ms"] = buffer_duration_s * 1000
+
     metrics["n_raw_buffers"] = neural["raw_buffers"].shape[0]
     metrics["n_channels_saved"] = neural["num_channels"]
 
@@ -700,9 +705,89 @@ def calculate_figure3_metrics(runtime, neural, example_start_s, example_end_s):
         if selected_channels is not None else ""
     )
 
-    # Runtime decoder metrics.
-    decision = pd.to_numeric(runtime["decision"], errors="coerce").fillna(0)
+    # ------------------------------------------------------------
+    # Raw buffer timing and completeness
+    # ------------------------------------------------------------
+    metrics["n_raw_timestamps"] = len(raw_time_s)
+    metrics["n_valid_raw_timestamps"] = len(raw_time_valid)
+    metrics["n_invalid_raw_timestamps"] = int(len(raw_time_s) - len(raw_time_valid))
+
+    if len(raw_time_valid) >= 2:
+        raw_time_sorted = np.sort(raw_time_valid)
+        raw_intervals = np.diff(raw_time_sorted)
+
+        # Covered duration includes the duration of the final buffer.
+        raw_duration_s = raw_time_sorted[-1] - raw_time_sorted[0] + buffer_duration_s
+
+        expected_buffers = int(np.round(raw_duration_s / buffer_duration_s))
+        expected_buffers = max(expected_buffers, 1)
+
+        metrics["raw_buffer_start_s"] = float(raw_time_sorted[0])
+        metrics["raw_buffer_end_s"] = float(raw_time_sorted[-1])
+        metrics["raw_buffer_covered_duration_s"] = float(raw_duration_s)
+        metrics["expected_raw_buffers_from_duration"] = expected_buffers
+        metrics["raw_buffer_completeness_percent"] = (
+            100 * metrics["n_raw_buffers"] / expected_buffers
+        )
+
+        metrics["median_raw_buffer_interval_s"] = float(np.median(raw_intervals))
+        metrics["median_raw_buffer_interval_ms"] = float(np.median(raw_intervals) * 1000)
+        metrics["median_raw_buffer_interval_error_ms"] = float(
+            np.median(np.abs(raw_intervals - buffer_duration_s)) * 1000
+        )
+
+        # Count unusually large gaps.
+        metrics["n_large_raw_buffer_gaps"] = int(np.sum(raw_intervals > 1.5 * buffer_duration_s))
+        metrics["max_raw_buffer_gap_s"] = float(np.max(raw_intervals))
+    else:
+        metrics["raw_buffer_start_s"] = np.nan
+        metrics["raw_buffer_end_s"] = np.nan
+        metrics["raw_buffer_covered_duration_s"] = np.nan
+        metrics["expected_raw_buffers_from_duration"] = np.nan
+        metrics["raw_buffer_completeness_percent"] = np.nan
+        metrics["median_raw_buffer_interval_s"] = np.nan
+        metrics["median_raw_buffer_interval_ms"] = np.nan
+        metrics["median_raw_buffer_interval_error_ms"] = np.nan
+        metrics["n_large_raw_buffer_gaps"] = np.nan
+        metrics["max_raw_buffer_gap_s"] = np.nan
+
+    # ------------------------------------------------------------
+    # Runtime / trial-state samples
+    # ------------------------------------------------------------
     metrics["n_runtime_samples"] = len(runtime)
+
+    for state in ["CALIBRATING", "REST", "POSITIONING", "ACTIVE"]:
+        metrics[f"n_runtime_samples_{state.lower()}"] = int(
+            (runtime["trial_state"] == state).sum()
+        )
+
+    # Firing-rate sample count.
+    fr_cols = [c for c in runtime.columns if c.startswith("ema_fr_ch")]
+    if fr_cols:
+        fr_valid = runtime[fr_cols].apply(pd.to_numeric, errors="coerce").notna().all(axis=1)
+        metrics["n_firing_rate_samples"] = int(fr_valid.sum())
+    else:
+        metrics["n_firing_rate_samples"] = 0
+
+    # Adaptive threshold sample count.
+    # Count only samples where all high/low thresholds are finite and non-zero.
+    thr_cols = [
+        c for c in runtime.columns
+        if c.startswith("thr_hi_ch") or c.startswith("thr_lo_ch")
+    ]
+
+    if thr_cols:
+        thr_values = runtime[thr_cols].apply(pd.to_numeric, errors="coerce")
+        thr_valid = thr_values.notna().all(axis=1) & (thr_values.abs().sum(axis=1) > 0)
+        metrics["n_adaptive_threshold_samples"] = int(thr_valid.sum())
+    else:
+        metrics["n_adaptive_threshold_samples"] = 0
+
+    # ------------------------------------------------------------
+    # Decoder output
+    # ------------------------------------------------------------
+    decision = pd.to_numeric(runtime["decision"], errors="coerce").fillna(0)
+    metrics["n_decision_samples"] = len(decision)
     metrics["n_nonzero_decoder_samples"] = int((decision != 0).sum())
     metrics["pct_nonzero_decoder_samples"] = (
         100 * (decision != 0).sum() / len(decision)
@@ -718,11 +803,63 @@ def calculate_figure3_metrics(runtime, neural, example_start_s, example_end_s):
         metrics["pct_nonzero_decoder_samples_active"] = (
             100 * (active_decision != 0).sum() / len(active_decision)
         )
+
+        metrics["n_decoder_negative_active"] = int((active_decision < 0).sum())
+        metrics["n_decoder_zero_active"] = int((active_decision == 0).sum())
+        metrics["n_decoder_positive_active"] = int((active_decision > 0).sum())
     else:
         metrics["n_nonzero_decoder_samples_active"] = 0
         metrics["pct_nonzero_decoder_samples_active"] = np.nan
+        metrics["n_decoder_negative_active"] = 0
+        metrics["n_decoder_zero_active"] = 0
+        metrics["n_decoder_positive_active"] = 0
 
-    # Firing-rate and threshold metrics per channel.
+    # Decoder state transitions.
+    decision_array = decision.to_numpy()
+    if len(decision_array) >= 2:
+        metrics["n_decoder_state_changes"] = int(np.sum(decision_array[1:] != decision_array[:-1]))
+    else:
+        metrics["n_decoder_state_changes"] = 0
+
+    # ------------------------------------------------------------
+    # Motor-event summary
+    # ------------------------------------------------------------
+    metrics["n_motor_steps"] = len(motor)
+
+    if len(motor) > 0:
+        step_dir = pd.to_numeric(motor["step_dir"], errors="coerce")
+        metrics["n_motor_forward_steps"] = int((step_dir > 0).sum())
+        metrics["n_motor_backward_steps"] = int((step_dir < 0).sum())
+
+        if "trial_state" in motor.columns:
+            metrics["n_motor_steps_active"] = int((motor["trial_state"] == "ACTIVE").sum())
+        else:
+            metrics["n_motor_steps_active"] = np.nan
+
+        if "toward_target" in motor.columns:
+            toward = motor["toward_target"].astype(bool)
+            metrics["n_motor_steps_toward_target"] = int(toward.sum())
+            metrics["pct_motor_steps_toward_target"] = 100 * toward.sum() / len(motor)
+        else:
+            metrics["n_motor_steps_toward_target"] = np.nan
+            metrics["pct_motor_steps_toward_target"] = np.nan
+    else:
+        metrics["n_motor_forward_steps"] = 0
+        metrics["n_motor_backward_steps"] = 0
+        metrics["n_motor_steps_active"] = 0
+        metrics["n_motor_steps_toward_target"] = 0
+        metrics["pct_motor_steps_toward_target"] = np.nan
+
+    # ------------------------------------------------------------
+    # Firing-rate, threshold, and crossing metrics per channel
+    # ------------------------------------------------------------
+    if len(raw_time_valid) >= 2:
+        recording_duration_s = raw_time_valid.max() - raw_time_valid.min() + buffer_duration_s
+    else:
+        recording_duration_s = np.nan
+
+    metrics["recording_duration_for_crossing_rate_s"] = recording_duration_s
+
     for ch in range(neural["num_channels"]):
         fr_col = f"ema_fr_ch{ch}"
         hi_col = f"thr_hi_ch{ch}"
@@ -730,38 +867,50 @@ def calculate_figure3_metrics(runtime, neural, example_start_s, example_end_s):
 
         if fr_col in runtime.columns:
             fr = pd.to_numeric(runtime[fr_col], errors="coerce").dropna()
+            metrics[f"n_ema_fr_samples_ch{ch}"] = int(len(fr))
             metrics[f"mean_ema_fr_ch{ch}_hz"] = float(fr.mean()) if len(fr) else np.nan
             metrics[f"median_ema_fr_ch{ch}_hz"] = float(fr.median()) if len(fr) else np.nan
             metrics[f"min_ema_fr_ch{ch}_hz"] = float(fr.min()) if len(fr) else np.nan
             metrics[f"max_ema_fr_ch{ch}_hz"] = float(fr.max()) if len(fr) else np.nan
+        else:
+            metrics[f"n_ema_fr_samples_ch{ch}"] = 0
+            metrics[f"mean_ema_fr_ch{ch}_hz"] = np.nan
+            metrics[f"median_ema_fr_ch{ch}_hz"] = np.nan
+            metrics[f"min_ema_fr_ch{ch}_hz"] = np.nan
+            metrics[f"max_ema_fr_ch{ch}_hz"] = np.nan
 
         if hi_col in runtime.columns:
-            hi = pd.to_numeric(runtime[hi_col], errors="coerce").dropna()
+            hi = pd.to_numeric(runtime[hi_col], errors="coerce")
+            hi = hi[(hi.notna()) & (hi != 0)]
+            metrics[f"n_thr_hi_samples_ch{ch}"] = int(len(hi))
             metrics[f"median_thr_hi_ch{ch}_hz"] = float(hi.median()) if len(hi) else np.nan
             metrics[f"min_thr_hi_ch{ch}_hz"] = float(hi.min()) if len(hi) else np.nan
             metrics[f"max_thr_hi_ch{ch}_hz"] = float(hi.max()) if len(hi) else np.nan
 
         if lo_col in runtime.columns:
-            lo = pd.to_numeric(runtime[lo_col], errors="coerce").dropna()
+            lo = pd.to_numeric(runtime[lo_col], errors="coerce")
+            lo = lo[(lo.notna()) & (lo != 0)]
+            metrics[f"n_thr_lo_samples_ch{ch}"] = int(len(lo))
             metrics[f"median_thr_lo_ch{ch}_hz"] = float(lo.median()) if len(lo) else np.nan
             metrics[f"min_thr_lo_ch{ch}_hz"] = float(lo.min()) if len(lo) else np.nan
             metrics[f"max_thr_lo_ch{ch}_hz"] = float(lo.max()) if len(lo) else np.nan
 
         spike_times_ch = get_spikes_in_window(
             neural,
-            start_s=np.nanmin(neural["raw_time_s"]),
-            end_s=np.nanmax(neural["raw_time_s"]),
+            start_s=np.nanmin(raw_time_valid) if len(raw_time_valid) else 0,
+            end_s=np.nanmax(raw_time_valid) + buffer_duration_s if len(raw_time_valid) else 0,
             ch_idx=ch,
         )
-        metrics[f"n_spike_crossings_ch{ch}"] = int(len(spike_times_ch))
 
-        recording_duration_s = np.nanmax(neural["raw_time_s"]) - np.nanmin(neural["raw_time_s"])
+        metrics[f"n_spike_crossings_ch{ch}"] = int(len(spike_times_ch))
         metrics[f"mean_crossing_rate_ch{ch}_hz"] = (
             len(spike_times_ch) / recording_duration_s
-            if recording_duration_s > 0 else np.nan
+            if np.isfinite(recording_duration_s) and recording_duration_s > 0 else np.nan
         )
 
-    # Example window metrics.
+    # ------------------------------------------------------------
+    # Example window metrics
+    # ------------------------------------------------------------
     metrics["example_window_start_s"] = example_start_s
     metrics["example_window_end_s"] = example_end_s
     metrics["example_window_duration_s"] = example_end_s - example_start_s
@@ -778,71 +927,111 @@ def print_figure3_summary(metrics_df):
 
     print("\n================ ONLINE NEURAL PROCESSING SUMMARY ================\n")
 
-    print(f"Sampling rate: {m['sample_rate_hz']:.0f} Hz")
-    print(f"Samples per buffer: {int(m['samples_per_buffer'])}")
-    print(f"Buffer duration: {m['buffer_duration_s'] * 1000:.1f} ms")
-    print(f"Raw neural buffers saved: {int(m['n_raw_buffers'])}")
-    print(f"Saved channels: {int(m['n_channels_saved'])}")
+    print("Recording and buffer settings")
+    print(f"  Sampling rate: {m['sample_rate_hz']:.0f} Hz")
+    print(f"  Samples per buffer: {int(m['samples_per_buffer'])}")
+    print(f"  Buffer duration: {m['buffer_duration_ms']:.1f} ms")
+    print(f"  Raw neural buffers saved: {int(m['n_raw_buffers'])}")
+    print(f"  Saved channels: {int(m['n_channels_saved'])}")
 
     if isinstance(m.get("selected_channels", ""), str) and m["selected_channels"]:
-        print(f"Selected hardware channels: {m['selected_channels']}")
+        print(f"  Selected hardware channels: {m['selected_channels']}")
 
-    print(
-        f"Runtime samples: {int(m['n_runtime_samples'])} | "
-        f"ACTIVE samples: {int(m['n_active_runtime_samples'])}"
-    )
+    print("\nRaw buffer timing")
+    print(f"  Valid raw timestamps: {int(m['n_valid_raw_timestamps'])} / {int(m['n_raw_timestamps'])}")
+    print(f"  Invalid raw timestamps: {int(m['n_invalid_raw_timestamps'])}")
 
+    if np.isfinite(m["raw_buffer_covered_duration_s"]):
+        print(f"  Raw buffer covered duration: {m['raw_buffer_covered_duration_s']:.2f} s")
+        print(f"  Expected buffers from duration: {int(m['expected_raw_buffers_from_duration'])}")
+        print(f"  Buffer completeness: {m['raw_buffer_completeness_percent']:.1f}%")
+        print(f"  Median buffer interval: {m['median_raw_buffer_interval_ms']:.1f} ms")
+        print(f"  Median interval error: {m['median_raw_buffer_interval_error_ms']:.3f} ms")
+        print(f"  Large buffer gaps: {int(m['n_large_raw_buffer_gaps'])}")
+        print(f"  Maximum buffer gap: {m['max_raw_buffer_gap_s']:.3f} s")
+
+    print("\nRuntime and feature samples")
+    print(f"  Runtime samples: {int(m['n_runtime_samples'])}")
+    print(f"  CALIBRATING samples: {int(m['n_runtime_samples_calibrating'])}")
+    print(f"  REST samples: {int(m['n_runtime_samples_rest'])}")
+    print(f"  POSITIONING samples: {int(m['n_runtime_samples_positioning'])}")
+    print(f"  ACTIVE samples: {int(m['n_runtime_samples_active'])}")
+    print(f"  Firing-rate samples: {int(m['n_firing_rate_samples'])}")
+    print(f"  Adaptive-threshold samples: {int(m['n_adaptive_threshold_samples'])}")
+
+    print("\nDecoder output")
     print(
-        f"Nonzero decoder samples, full session: "
-        f"{int(m['n_nonzero_decoder_samples'])} / {int(m['n_runtime_samples'])} "
+        f"  Nonzero decoder samples, full session: "
+        f"{int(m['n_nonzero_decoder_samples'])} / {int(m['n_decision_samples'])} "
         f"({m['pct_nonzero_decoder_samples']:.1f}%)"
     )
 
     print(
-        f"Nonzero decoder samples, ACTIVE only: "
+        f"  Nonzero decoder samples, ACTIVE only: "
         f"{int(m['n_nonzero_decoder_samples_active'])} / {int(m['n_active_runtime_samples'])} "
         f"({m['pct_nonzero_decoder_samples_active']:.1f}%)"
     )
 
-    n_channels = int(m["n_channels_saved"])
-    for ch in range(n_channels):
-        print()
-        print(f"Channel {ch}:")
+    print(f"  Decoder state changes: {int(m['n_decoder_state_changes'])}")
+    print(f"  ACTIVE negative decoder samples: {int(m['n_decoder_negative_active'])}")
+    print(f"  ACTIVE zero decoder samples: {int(m['n_decoder_zero_active'])}")
+    print(f"  ACTIVE positive decoder samples: {int(m['n_decoder_positive_active'])}")
+
+    print("\nMotor events")
+    print(f"  Motor steps: {int(m['n_motor_steps'])}")
+    print(f"  Forward steps: {int(m['n_motor_forward_steps'])}")
+    print(f"  Backward steps: {int(m['n_motor_backward_steps'])}")
+
+    if np.isfinite(m["n_motor_steps_active"]):
+        print(f"  ACTIVE motor steps: {int(m['n_motor_steps_active'])}")
+
+    if np.isfinite(m["pct_motor_steps_toward_target"]):
         print(
-            f"  Spike crossings: {int(m[f'n_spike_crossings_ch{ch}'])} "
-            f"({m[f'mean_crossing_rate_ch{ch}_hz']:.2f} Hz)"
+            f"  Motor steps toward target: "
+            f"{int(m['n_motor_steps_toward_target'])} / {int(m['n_motor_steps'])} "
+            f"({m['pct_motor_steps_toward_target']:.1f}%)"
         )
 
-        if f"median_ema_fr_ch{ch}_hz" in m:
-            print(
-                f"  EMA firing rate: median {m[f'median_ema_fr_ch{ch}_hz']:.2f} Hz, "
-                f"range {m[f'min_ema_fr_ch{ch}_hz']:.2f} to "
-                f"{m[f'max_ema_fr_ch{ch}_hz']:.2f} Hz"
-            )
+    print("\nChannel-level neural features")
+    n_channels = int(m["n_channels_saved"])
 
-        if f"median_thr_hi_ch{ch}_hz" in m:
-            print(
-                f"  High threshold: median {m[f'median_thr_hi_ch{ch}_hz']:.2f} Hz, "
-                f"range {m[f'min_thr_hi_ch{ch}_hz']:.2f} to "
-                f"{m[f'max_thr_hi_ch{ch}_hz']:.2f} Hz"
-            )
+    selected_channels = []
+    if isinstance(m.get("selected_channels", ""), str) and m["selected_channels"]:
+        selected_channels = [x.strip() for x in m["selected_channels"].split(",")]
 
-        if f"median_thr_lo_ch{ch}_hz" in m:
-            print(
-                f"  Low threshold: median {m[f'median_thr_lo_ch{ch}_hz']:.2f} Hz, "
-                f"range {m[f'min_thr_lo_ch{ch}_hz']:.2f} to "
-                f"{m[f'max_thr_lo_ch{ch}_hz']:.2f} Hz"
-            )
+    for ch in range(n_channels):
+        hw_label = selected_channels[ch] if ch < len(selected_channels) else str(ch)
 
-    print()
+        print()
+        print(f"  Saved channel index {ch} | hardware channel {hw_label}:")
+        print(
+            f"    Threshold crossings: {int(m[f'n_spike_crossings_ch{ch}'])} "
+            f"({m[f'mean_crossing_rate_ch{ch}_hz']:.2f} Hz)"
+        )
+        print(
+            f"    EMA firing rate: median {m[f'median_ema_fr_ch{ch}_hz']:.2f} Hz, "
+            f"range {m[f'min_ema_fr_ch{ch}_hz']:.2f} to "
+            f"{m[f'max_ema_fr_ch{ch}_hz']:.2f} Hz"
+        )
+        print(
+            f"    High threshold: median {m[f'median_thr_hi_ch{ch}_hz']:.2f} Hz, "
+            f"range {m[f'min_thr_hi_ch{ch}_hz']:.2f} to "
+            f"{m[f'max_thr_hi_ch{ch}_hz']:.2f} Hz"
+        )
+        print(
+            f"    Low threshold: median {m[f'median_thr_lo_ch{ch}_hz']:.2f} Hz, "
+            f"range {m[f'min_thr_lo_ch{ch}_hz']:.2f} to "
+            f"{m[f'max_thr_lo_ch{ch}_hz']:.2f} Hz"
+        )
+
+    print("\nExample figure window")
     print(
-        f"Example raw-trace window: "
+        f"  Example raw-trace window: "
         f"{m['example_window_start_s']:.2f} to {m['example_window_end_s']:.2f} s "
         f"({m['example_window_duration_s']:.2f} s)"
     )
 
     print("\n=================================================================\n")
-
 
 def save_figure3_metrics(metrics_df, output_dir, basename):
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -851,6 +1040,56 @@ def save_figure3_metrics(metrics_df, output_dir, basename):
     metrics_df.to_csv(metrics_path, index=False)
 
     print(f"[SAVED] {metrics_path}")
+
+
+def save_thesis_ready_summary(metrics_df, output_dir, basename):
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    m = metrics_df.iloc[0]
+
+    selected_channels = str(m.get("selected_channels", ""))
+
+    text = f"""
+Neural processing summary for thesis
+====================================
+
+The BMI recording contained {int(m['n_raw_buffers'])} saved neural buffers.
+With a sampling rate of {m['sample_rate_hz']:.0f} Hz and {int(m['samples_per_buffer'])} samples per buffer, each buffer represented {m['buffer_duration_ms']:.1f} ms of neural data.
+
+The raw neural buffer log covered {m['raw_buffer_covered_duration_s']:.2f} s.
+The expected number of buffers from this duration was {int(m['expected_raw_buffers_from_duration'])}, giving an estimated buffer completeness of {m['raw_buffer_completeness_percent']:.1f}%.
+The median interval between raw buffer timestamps was {m['median_raw_buffer_interval_ms']:.1f} ms, with a median interval error of {m['median_raw_buffer_interval_error_ms']:.3f} ms relative to the expected buffer duration.
+
+The runtime table contained {int(m['n_runtime_samples'])} samples, including {int(m['n_runtime_samples_active'])} ACTIVE samples.
+Across the recording, {int(m['n_firing_rate_samples'])} firing-rate samples and {int(m['n_adaptive_threshold_samples'])} adaptive-threshold samples were available.
+
+Across the full session, {int(m['n_nonzero_decoder_samples'])} out of {int(m['n_decision_samples'])} decoder samples were non-zero ({m['pct_nonzero_decoder_samples']:.1f}%).
+During ACTIVE periods, {int(m['n_nonzero_decoder_samples_active'])} out of {int(m['n_active_runtime_samples'])} decoder samples were non-zero ({m['pct_nonzero_decoder_samples_active']:.1f}%).
+
+The motor table contained {int(m['n_motor_steps'])} Arduino-reported motor steps, including {int(m['n_motor_forward_steps'])} forward steps and {int(m['n_motor_backward_steps'])} backward steps.
+
+Selected hardware channels: {selected_channels}
+""".strip()
+
+    n_channels = int(m["n_channels_saved"])
+    for ch in range(n_channels):
+        text += f"""
+
+Channel {ch}
+---------
+Threshold crossings: {int(m[f'n_spike_crossings_ch{ch}'])}
+Mean crossing rate: {m[f'mean_crossing_rate_ch{ch}_hz']:.2f} Hz
+Median EMA firing rate: {m[f'median_ema_fr_ch{ch}_hz']:.2f} Hz
+EMA firing-rate range: {m[f'min_ema_fr_ch{ch}_hz']:.2f} to {m[f'max_ema_fr_ch{ch}_hz']:.2f} Hz
+Median high threshold: {m[f'median_thr_hi_ch{ch}_hz']:.2f} Hz
+Median low threshold: {m[f'median_thr_lo_ch{ch}_hz']:.2f} Hz
+""".rstrip()
+
+    txt_path = output_dir / f"{basename}_thesis_summary.txt"
+    with open(txt_path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+    print(f"[SAVED] {txt_path}")
 
 
 # ============================================================
@@ -903,8 +1142,10 @@ def make_figure_3(runtime_csv, motor_csv, h5_path, output_dir, basename):
         start_s=example_start_s,
         end_s=example_end_s,
     )
+
     metrics_df = calculate_figure3_metrics(
         runtime=runtime,
+        motor=motor,
         neural=neural,
         example_start_s=example_start_s,
         example_end_s=example_end_s,
@@ -912,11 +1153,12 @@ def make_figure_3(runtime_csv, motor_csv, h5_path, output_dir, basename):
 
     print_figure3_summary(metrics_df)
     save_figure3_metrics(metrics_df, output_dir, basename)
+    save_thesis_ready_summary(metrics_df, output_dir, basename)
 
     fig, axes = plt.subplots(
         nrows=4,
         ncols=1,
-        figsize=(11.2, 7.6),
+        figsize=(13.4, 7.8),
         gridspec_kw={
             "height_ratios": [1.05, 1.15, 1.45, 0.95],
             "hspace": 0.34,
